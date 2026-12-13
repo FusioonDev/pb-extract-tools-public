@@ -3,12 +3,13 @@
 // File layout (little endian, recovered from the SWAT_Male / SWAT_Female packs):
 //   +0x00 'APF3' | 'APF2' | 'APF1'   +0x04 u32 clipCount   (APF1, 2015-2017 packs: same layout, f32 pools only, type-1 clips)
 //   +0x08 u32 vec3Count32   +0x0c u32 quatCount32   (f32 pools, used by type-1 clips)
+//   +0x10 u32 extraCount32  (12-byte f32 vec3 records after the quat pool, before the f16 pools; 0 in Cross, 2 in V3.24 packs) [INFERIDO]
 //   +0x14 u32 dataBase (= 0xa4 + clipCount * 284)   +0x1c u32 dataSize (dataBase + dataSize == file size)
 //   +0x24 u32 vec3Count16   +0x28 u32 quatCount16   (f16 pools, used by type-2/3 clips)
 //   +0xa4 clipCount x 284-byte entries: u32 type (2 | 3), u32 trackCount, u32 0, u32 clipOffset, u32 0,
 //         char path[264] ("chara/swat_male/3pv/common/Low_Stand_Idle.i3a")
 //   @dataBase: shared key pools, then the clip records
-//         vec3Count32 x (3 x f32), quatCount32 x (4 x f32 x,y,z,w), vec3Count16 x (3 x f16), quatCount16 x (4 x f16)
+//         vec3Count32 x (3 x f32), quatCount32 x (4 x f32 x,y,z,w), extraCount32 x (3 x f32), vec3Count16 x (3 x f16), quatCount16 x (4 x f16)
 //         (translations bone-local, metres, asset Z-up space; rotations bone-local, same handedness as glTF: use as-is)
 //   @dataBase + clipOffset: clip record
 //         trackCount x { u32 0, char boneName[32] }
@@ -36,9 +37,9 @@ export function readAnimPack(file) { // file: path, or a Buffer holding the APF 
   const magic = d.toString('latin1', 0, 4);
   if (!['APF1', 'APF2', 'APF3'].includes(magic)) throw new Error(`${file}: unsupported anim pack ${JSON.stringify(magic)}`);
   const count = d.readUInt32LE(4), base = d.readUInt32LE(0x14);
-  const nV32 = d.readUInt32LE(8), nQ32 = d.readUInt32LE(12), nV = d.readUInt32LE(0x24), nQ = d.readUInt32LE(0x28);
+  const nV32 = d.readUInt32LE(8), nQ32 = d.readUInt32LE(12), nX32 = d.readUInt32LE(0x10), nV = d.readUInt32LE(0x24), nQ = d.readUInt32LE(0x28);
   if (base !== 0xa4 + count * 284) throw new Error(`${file}: data base ${base.toString(16)} != entry table end`);
-  const q32Base = base + nV32 * 12, v16Base = q32Base + nQ32 * 16, q16Base = v16Base + nV * 6;
+  const q32Base = base + nV32 * 12, v16Base = q32Base + nQ32 * 16 + nX32 * 12, q16Base = v16Base + nV * 6;
   const pools = {
     f32: {
       vec: (i) => { if (i >= nV32) throw new Error(`vec3/f32 index ${i} >= ${nV32}`); const o = base + i * 12; return [d.readFloatLE(o), d.readFloatLE(o + 4), d.readFloatLE(o + 8)]; },
@@ -55,6 +56,8 @@ export function readAnimPack(file) { // file: path, or a Buffer holding the APF 
     entries.push({ type: d.readUInt32LE(e), tracks: d.readUInt32LE(e + 4), off: base + d.readUInt32LE(e + 12), path: d.toString('latin1', e + 20, e + 284).replace(/\0.*$/s, '') });
   }
   const ends = entries.map((e) => e.off).sort((a, b) => a - b);
+  // the key pools must end at or before the first clip record (some packs pad a few bytes after them): an overrun means a misread pool layout
+  if (ends.length && q16Base + nQ * 8 > ends[0]) throw new Error(`${file}: key pools end at ${(q16Base + nQ * 8).toString(16)}, past the first clip record at ${ends[0].toString(16)}`);
   const endOf = (off) => ends.find((o) => o > off) ?? d.length;
 
   const readClip = (E) => {

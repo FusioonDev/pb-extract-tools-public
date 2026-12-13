@@ -204,7 +204,7 @@ export function buildAnim3pv(name = 'SWAT_Male', { log = console.log } = {}) {
   const index = {
     generated: new Date().toISOString(), tool: 'web-poc/tools/export-anim3pv.mjs',
     source: `PBCross Chara/${name}/${name}.I3CHR (upper + lower); + Chara_${name}_*.i3AnimPack`,
-    note: 'state = { clip, blend (s, i3AIState blend-in), dur (s, i3AIState duration), loop }; zoomType = weapon.pef _ZoomType (2|3 -> Zoom AI); fallback = [RECRIADO] AI substitutions; aiSource = client of each AI tree',
+    note: 'state = { clip, blend (s, i3AIState blend-in), dur (s, i3AIState duration), loop }; zoomType = weapon.pef _ZoomType (2|3 -> Zoom AI); fallback = [RECRIADO] AI substitutions; aiSource = client of each AI tree; Anim packs: header +0x10 counts 12-byte f32 records before the f16 key pools ([INFERIDO], i3r2/skin-anim.mjs).',
     lower, ai, weapons, names, zoomType, fallback, aiSource: Object.fromEntries(Object.keys(ai).map((k) => [k, aiSource[k]])), bundles,
   };
   fs.writeFileSync(path.join(outDir, 'index.json'), JSON.stringify(index));

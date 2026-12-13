@@ -307,5 +307,5 @@ for (const [pack, list] of byPack) {
 // states whose clip failed to parse are dropped
 for (const s of sets) for (const [n, v] of Object.entries(s.states)) if (!libs[v.clip]) delete s.states[n];
 fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify({ generated: new Date().toISOString(), tool: 'web-poc/tools/export-weapon-anim.mjs',
-  source: 'Clients/PBCross/Pack (PBCross client)', sets, models: byModel, libs, missing }));
+  source: 'Clients/PBCross/Pack (PBCross client)', note: 'Anim packs: header +0x10 counts 12-byte f32 records before the f16 key pools ([INFERIDO], i3r2/skin-anim.mjs).', sets, models: byModel, libs, missing }));
 console.log(`models with anim ${Object.keys(byModel).length}/${models.length}, ${sets.length} state sets, ${clips} clips (${bad} unreadable) in ${byPack.size} libs, ${(bytes / 1024).toFixed(0)} KiB`);
