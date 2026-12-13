@@ -114,7 +114,9 @@ export function packTextures(d, source) {
         let buf = d.subarray(e.offset, e.offset + e.size);
         if (e.attr & 0x08000000) buf = decodeContent(Buffer.from(buf), e.attr);
         const t = buf && readI3IB(buf, 0, buf.length);
-        if (t && t.kind !== 'unsupported') named.set(stem(e.name), { ...t, srcPath: t.srcPath || e.name, buf, source });
+        // the file-table name, not the embedded one: tools stamp one name into several maps (V3.24 T77: Diff and Ref both
+        // " I3I x DDS Converter - By Skript47 ...") and the output file is named after srcPath, so one map overwrote the other
+        if (t && t.kind !== 'unsupported') named.set(stem(e.name), { ...t, srcPath: e.name, buf, source });
       }
     }
   } catch { /* not an i3Pack file table */ }
