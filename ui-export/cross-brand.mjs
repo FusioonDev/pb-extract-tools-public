@@ -7,6 +7,7 @@
 //   LOGIN window of the Cross client). Crop box is the wordmark only, measured on the decoded texture.
 // login-bg.png: the login art without the green fill, top 1024 x 768 (the design size of the Cross stage). The LOGIN box
 //   (ID / PASSWORD fields) is baked into it; the web login form sits over those fields.
+// cursor.cur: Gui/3dgarro.cur, the mouse cursor, as is.
 import fs from 'node:fs';
 import path from 'node:path';
 import { assetPath, clientPath } from '../lib/paths.mjs';
@@ -135,4 +136,5 @@ const logo = crop(login, LOGO_BOX);
 fs.writeFileSync(path.join(OUT, 'logo.png'), encodePNG(logo.rgba, logo.w, logo.h, true));
 const bg = crop(login, LOGIN_BG_BOX);
 fs.writeFileSync(path.join(OUT, 'login-bg.png'), encodePNG(bg.rgba, bg.w, bg.h, true));
-console.log(`cross brand: icon.ico (${entries.map((e) => e.w).join(', ')} px), icon.png ${big.w}, logo.png ${logo.w}x${logo.h}, login-bg.png ${bg.w}x${bg.h} ->`, OUT);
+fs.copyFileSync(clientPath('Gui', '3dgarro.cur'), path.join(OUT, 'cursor.cur'));
+console.log(`cross brand: icon.ico (${entries.map((e) => e.w).join(', ')} px), icon.png ${big.w}, logo.png ${logo.w}x${logo.h}, login-bg.png ${bg.w}x${bg.h}, cursor.cur ->`, OUT);

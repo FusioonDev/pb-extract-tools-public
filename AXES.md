@@ -29,7 +29,7 @@ and each mesh node (`i3Transform2`) carries its own pivot translation in asset (
 - Verified independently: the 16 respawn points in `NStation_Scene.i3Pack` (GINS instance table,
   native i3 world coordinates) sit on the exported collision floor to within 1 cm
   (Respawn y=-0.755 vs floor -0.746, Respawn0 y=0.267 vs floor 0.269).
-- So `I3_TO_THREE = identity` (`tools/export-collision.mjs`). If a loader skips the root node,
+- So `I3_TO_THREE = identity` (`export-collision.mjs`). If a loader skips the root node,
   apply `(x, y, z) → (-x, z, y)` to the asset-space data by hand. That is equivalent, and it's still no mirror.
 
 ## GINS placement data (respawns, props)

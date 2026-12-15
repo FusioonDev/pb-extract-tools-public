@@ -3,45 +3,41 @@
 // Sources:
 //  - Quest.pef (lib/pef.mjs) (pef/export-cross.mjs; Quest.pef CardSet: CardSetId, CardBuyPoint, TotalExp, Bonus*).
 //  - Clients/PBCross/Pack/String.i3Pack Brazil/Quest_Brazil.txt: Quest\CardSet\<key>\CardSetName = the set's name.
-//  - server/runtime/Data/Missions/*.mqf: the files server-ts loads (shared/data.ts MISSION_FILES / loadMissionCards), so the
-//    tasks shown are the ones the server counts. Layout (= C# MissionCardRAW, chosen by u32@4 questType, not by file size):
+//  - Pack/Quest.i3Pack <FileName of the set>.mqf: tasks and prizes. The server counts the same tasks: it reads missions.json too
+//    (server/src/shared/data.ts loadMissionCards). Layout (= C# MissionCardRAW, chosen by u32@4 questType, not by file size):
 //      header 24 B: u32 'qf' (0x6671), i32 questType, 16 B
 //      40 tasks (10 cards x 4): u16 reqType, u8 missionType, u8 map, u8 limit, u8 weaponClass, u16 weaponNumber (8 B)
 //        questType 1: + 24 B per task (unknown, skipped)
 //      10 card prizes: i32 gold, i32 exp, i32 badge, then 16 B per item (questType 1: 1 item, questType 2: 5 items)
-//      questType 2: 12 B + 5 set items (16 B) [+ 92 B tail]; five questType-2 files are 1584 B (Commissioned_o, Company_o,
-//      DefconCard, Dino_Basic, Dino_Intensify): only the first 1356 B are read, like the C#.
+//      questType 2: 12 B + 5 set items (16 B: i32 unknown (0 = none), i32, i32 2017 ItemID, u32 seconds) [+ 92 B tail]: only the
+//      first 1356 B are read, like the C#.
 //    questType 1 stores exp / 10 (server-ts and the C# multiply by 10; Infiltration 16..25 x 10 sums to TotalExp 2050).
 //  - PointBlank.exe 2017: CQuestManager template table (_add_template_name_List calls, 0x58d080): set -> card row template
 //    (ButtonImageSet_Item_Card<N>_hs) and its shape in ButtonImageSet_Item_Card_hs (GetTemplateIndex 0x58d570, BuyNow image).
 //  - final prize items of the Info+ popup (UIPopupMissionCardInfo): CQuestTextDictionary::Create 0x9bc8e0 keeps Quest.pef
 //    BonusItemID + BonusItemID_2.._4 per set (count = the non-zero ones); the popup shows one at a time
-//    (GetCardSetBonusItemID 0x9bd150). The .mqf item blocks are not read by it. Each 2017 ItemID is resolved to
+//    (GetCardSetBonusItemID 0x9bd150). The .mqf set items (what the server grants) are not read by it. Each 2017 ItemID is resolved to
 //    the web item id (icon) and the client's name (PBCross Pack/String.i3Pack Weapon_Brazil / Equipment_Brazil "<pef path>\_Name",
 //    what usf::GetItemName 0x809670 shows): type = id / 100000000 (0x80a360: 1-9 weapon, 10-11 character / part); weapon class = id % 1000000 / 1000,
 //    number = id % 1000 (0x808f20); part kind = id % 100000000 / 1000000, number (pef _Type) = id % 1000
 //    (CharaInfoDataBase 0x69fbc0: 2 head, 3 beret, 4 / 5 the lists at +0x80 / +0x8c).
-import { assetPath, dataPath, serverPath } from './lib/paths.mjs';
+import { assetPath, clientPath, dataPath } from './lib/paths.mjs';
+import { decodeContent, parsePack } from './i3pack/unpack.mjs';
 import { pef } from './lib/pef.mjs';
 import { shopItemNames } from './lib/server.mjs';
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { posix } from "node:path";
 import { readStringTable } from "./ui-export/ui-strings.mjs";
 
 const quest = pef('Quest').Quest;
-const MQF_DIR = serverPath('runtime', 'Data', 'Missions');
+const questPack = readFileSync(clientPath('Pack', 'Quest.i3Pack'));
+const mqfs = new Map(parsePack(questPack).nodes.flatMap((n) => n.files)
+  .map((f) => [f.name, () => decodeContent(questPack.subarray(f.offset, f.offset + f.size), f.attr)]));
 const equipPef = pef('Equipment').Equipment;
 const clientItems = JSON.parse(readFileSync(assetPath('ui', 'strings', 'items.pt-BR.json'), "utf8"));
 const equipIndex = JSON.parse(readFileSync(assetPath('equip', 'index.json'), "utf8"));
 const serverNames = shopItemNames();
 
-// server-ts shared/data.ts MISSION_FILES (file -> CardSetId)
-const MISSION_FILES = {
-  TutorialCard_Russia: 1, Dino_Tutorial: 2, Human_Tutorial: 3, AssaultCard: 5, BackUpCard: 6, InfiltrationCard: 7, SpecialCard: 8,
-  DefconCard: 9, Commissioned_o: 10, Company_o: 11, Field_o: 12, EventCard: 13, Dino_Basic: 14, Human_Basic: 15, Dino_Intensify: 16,
-  Human_Intensify: 17,
-};
 // exe 0x58d080: setId -> [card row template, shape of ButtonImageSet_Item_Card_hs]
 const TEMPLATES = {
   0: ["ButtonImageSet_Item_Card1_hs", 0], 1: ["ButtonImageSet_Item_Card1_hs", 0], 4: ["ButtonImageSet_Item_Card2_hs", 1],
@@ -52,9 +48,10 @@ const TEMPLATES = {
   15: ["ButtonImageSet_Item_Card15_hs", 14], 16: ["ButtonImageSet_Item_Card18_hs", 17], 17: ["ButtonImageSet_Item_Card17_hs", 16],
 };
 
-/** one .mqf -> { questType, tasks[40], cards[10] } */
+/** one .mqf of Quest.i3Pack -> { questType, cards[10], setItems: [2017 ItemID, seconds][] } */
 function readMqf(file) {
-  const b = readFileSync(file);
+  const b = mqfs.get(file)?.();
+  if (!b) throw new Error(`Quest.i3Pack: no readable ${file}`);
   if (b.readUInt16LE(0) !== 0x6671) throw new Error(`${file}: no 'qf' magic`);
   const questType = b.readInt32LE(4);
   if (questType !== 1 && questType !== 2) throw new Error(`${file}: questType ${questType}`);
@@ -71,7 +68,11 @@ function readMqf(file) {
     o += 12 + per * 16;
   }
   if (o > (questType === 2 ? 1356 : b.length)) throw new Error(`${file}: prizes end at ${o}`);
-  return { questType, tasks, cards, size: b.length };
+  const setItems = [];
+  if (questType === 2) {
+    for (let i = 0, p = o + 12; i < 5; i++, p += 16) if (b.readInt32LE(p) > 0) setItems.push([b.readInt32LE(p + 8), b.readUInt32LE(p + 12)]);
+  }
+  return { questType, cards, setItems };
 }
 
 // PBCross names: Weapon_Brazil / Equipment_Brazil ("<pef path>\_Name") and Quest_Brazil (Quest\CardSet\<key>\CardSetName)
@@ -108,9 +109,13 @@ function prizeItem(id) {
 const sets = [];
 for (const [key, s] of Object.entries(quest.CardSet)) {
   const id = s.CardSetId;
-  const file = Object.keys(MISSION_FILES).find((f) => MISSION_FILES[f] === id);
-  if (!file || !existsSync(join(MQF_DIR, `${file}.mqf`))) throw new Error(`set ${id} (${key}): no server .mqf`);
-  const m = readMqf(join(MQF_DIR, `${file}.mqf`));
+  const file = posix.basename(s.FileName, ".mqf");
+  const m = readMqf(`${file}.mqf`);
+  const items = m.setItems.map(([item, seconds]) => {
+    const { webId } = prizeItem(item);
+    if (!webId) throw new Error(`set ${id} (${key}): item ${item} has no web id`);
+    return [webId, seconds];
+  });
   const name = setNames.get(`Quest\\CardSet\\${key}\\CardSetName`) ?? "";
   const slots = [s.BonusItemID, s.BonusItemID_2, s.BonusItemID_3, s.BonusItemID_4].map((x) => x ?? 0);
   const bonusItems = slots.filter((x) => x > 0);
@@ -121,7 +126,7 @@ for (const [key, s] of Object.entries(quest.CardSet)) {
   if (exp !== s.TotalExp) console.warn(`set ${id} ${key}: card exp ${exp} != TotalExp ${s.TotalExp}`);
   sets.push({
     id, key, name, price: s.CardBuyPoint ?? 0, totalExp: s.TotalExp ?? 0, totalPoint: s.TotalPoint ?? 0, bonusExp: s.BonusExp ?? 0,
-    bonusPoint: s.BonusPoint ?? 0, bonusMaster: s.BonusBadgeMaster ?? 0, bonusItems, prizes, file, questType: m.questType, tpl, cover, cards: m.cards,
+    bonusPoint: s.BonusPoint ?? 0, bonusMaster: s.BonusBadgeMaster ?? 0, bonusItems, prizes, items, file, questType: m.questType, tpl, cover, cards: m.cards,
   });
 }
 sets.sort((a, b) => a.id - b.id);
@@ -129,9 +134,9 @@ if (sets.length !== 16) throw new Error(`expected 16 card sets, got ${sets.lengt
 
 writeFileSync(dataPath("missions.json"), JSON.stringify({
   source: "id = CardSetId (Quest.pef; the wire id of 2364 / the 89-byte questing block); price / totals / bonus = Quest.pef CardSet; name = Quest_<locale>"
-    + " CardSetName; cards = the server's .mqf (server/runtime/Data/Missions): tasks [reqType, missionType, map, limit, weaponClass, weaponNumber]"
+    + " CardSetName; cards = the set's .mqf (Quest.i3Pack): tasks [reqType, missionType, map, limit, weaponClass, weaponNumber]"
     + " (reqType: 1 CQuestBase_Map_Count_Accm_Team, 2 _Weapon_Accm, 3 _Weapon_Cont, exe factory 0x589790), gold / exp of the finished card (exp already"
-    + " x10 for questType 1), badge 1-50 ribbon, 51-100 ensign, 101-116 medal; tpl / cover = exe template table 0x58d080; prizes = Quest.pef BonusItemID.._4:"
+    + " x10 for questType 1), badge 1-50 ribbon, 51-100 ensign, 101-116 medal; items = what the finished set grants (.mqf): [web item id, seconds]; tpl / cover = exe template table 0x58d080; prizes = Quest.pef BonusItemID.._4:"
     + " 2017 ItemID, web item id (icon; 0 = none) and the client name (String.i3Pack)",
   sets,
 }));
