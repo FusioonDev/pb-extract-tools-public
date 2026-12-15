@@ -10,13 +10,13 @@
 // header: the next I3IB starts 1 048 576 bytes later). Cells: 110 x 110, "1" at x 0, "2" at x 110, "3" at x 220.
 //
 // Writes out/ui/hud/count_110.png and adds it to hud/index.json "textures".
-import { assetPath, clientPath, baseClient } from '../lib/paths.mjs';
+import { assetPath, clientPath, rel } from '../lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readI3IB, encodePNG } from '../i3r2/skin-glb.mjs';
 
-const PACK = clientPath(baseClient('portable'), 'Pack', 'UI_Ingame.i3Pack');
+const PACK = clientPath('Pack', 'UI_Ingame.i3Pack');
 const OUT = assetPath('ui', 'hud');
 
 const d = fs.readFileSync(PACK);
@@ -33,7 +33,7 @@ fs.writeFileSync(path.join(OUT, 'count_110.png'), encodePNG(rgba, 512, 512, true
 const idxFile = path.join(OUT, 'index.json');
 const index = JSON.parse(fs.readFileSync(idxFile, 'utf8'));
 index.textures['count_110.png'] = {
-  status: 'original', w: 512, h: 512, src: 'Clients/Point-Blank-Portable/3-PointBlank/Pack/UI_Ingame.i3Pack:Gui/Ingame/count_110.i3i',
+  status: 'original', w: 512, h: 512, src: `${rel(PACK)}:Gui/Ingame/count_110.i3i`,
   format: 'bgra32', cell: { w: 110, h: 110, digits: ['1', '2', '3'] },
 };
 fs.writeFileSync(idxFile, JSON.stringify(index, null, 1));

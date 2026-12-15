@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Battle loading screen art of the Point Blank Cross client -> ui/cross/loading/.
-//   pbx ui cross-loading
+//   pbx run cross-loading <client> <out>
 // Cross exe CGameSupportSet::SetLoadingSpr (0x4db100) loads, by the stage of the room:
 //   World/%s/Images/load_%s_DM_Red.i3i | _DM_Blue | _Red | _Blue (0x4db233..0x4db2a0) = Pack/<Map>_SubData.i3Pack
 //   (MarineWave ships its two team images in <Map>_Images_NoText.i3Pack instead), fallback Gui/Loading/Loading.i3i (0x4db2fc);
@@ -8,7 +8,7 @@
 // FirstLoading.i3i (spinner, "loading" caption) and Gui/Main/UI_Source03.i3i (tip icon) are already in ui/cross/atlas (cross-ui).
 // Output: <map>_<variant>.png (map = lower-case pack name, variant red | blue | dm_red | dm_blue), loading.png,
 // load_training.png, load_ccmode.png and index.json { maps: { <map>: [variants] }, size: { <file>: [w, h] } }.
-import { assetPath, baseClient, clientPath } from '../lib/paths.mjs';
+import { MISSING_INPUT, assetPath, clientPath, fail } from '../lib/paths.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,8 +16,8 @@ import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import { parsePack, carveNamed, decodeContent } from '../i3pack/unpack.mjs';
 import { readI3IB, decodeI3IB, encodePNG } from '../i3r2/skin-glb.mjs';
 
-const PACKS = clientPath(baseClient('cross'), 'Pack');
-const OUT = assetPath('ui', baseClient('cross'), 'loading');
+const PACKS = clientPath('Pack');
+const OUT = assetPath('ui', 'cross', 'loading');
 const JOBS = Number(process.env.PB_JOBS) || Math.min(4, os.availableParallelism()); // PNG encodes at once (worker threads)
 
 /** i3i files of a pack (in memory: some packs store absolute D:\... node paths) */
@@ -85,7 +85,7 @@ async function main() {
     fs.writeFileSync(path.join(OUT, file), png);
     index.size[file] = [w, h];
   }
-  for (const f of ['loading.png', 'load_training.png', 'load_ccmode.png']) if (!index.size[f]) throw new Error(`UI_Loading.i3Pack: ${f} missing`);
+  for (const f of ['loading.png', 'load_training.png', 'load_ccmode.png']) if (!index.size[f]) fail(`UI_Loading.i3Pack has no ${f.replace(/png$/, 'i3i')} (not the Cross layout)`, MISSING_INPUT);
   fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify(index, null, 1));
   console.log(`${Object.keys(index.maps).length} maps with loading art ->`, OUT);
 }

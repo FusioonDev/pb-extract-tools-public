@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Classic (i3Gui) UI -> out/ui/<classic|cross>/ (docs/I3GUI.md).
 //   node export-classic-ui.mjs                 # EpicBlackout: the Option window -> ui/classic/option.json
-//   node export-classic-ui.mjs --client cross  # PB Cross V-37: every window of the 10 UI_Project_* packs
+//   node export-classic-ui.mjs --cross  # PB Cross V-37: every window of the 10 UI_Project_* packs
 //
 // EpicBlackout: Pack/UI_Project_Popup.i3Pack carries two i3GuiRoot blobs: the generic popups and, second, the Option
 // window (opOptionWin: tabs Jogar/Vídeo/Interface/Áudio/Controle/...). The tree is written as JSON (x/y relative to the
@@ -14,7 +14,7 @@
 // are the i3GuiRoot window of each .gui file in the pack (`file`, `version` added). Images name their atlas by path
 // (Gui/Main/UI_Source01.i3i -> "main_ui_source01", PNG in atlas/, map in `atlas`). Texts: String.i3Pack
 // String_Brazil.txt -> strings.json { STBL_IDX_*: text } ("\n" escapes turned into new lines).
-import { assetPath, clientPath, baseClient } from './lib/paths.mjs';
+import { MISSING_INPUT, assetPath, clientPath, fail } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,8 +23,6 @@ import { parsePack, carveNamed, decodeContent } from './i3pack/unpack.mjs';
 import { readI3IB, decodeI3IB, encodePNG } from './i3r2/skin-glb.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ci = process.argv.indexOf('--client');
-const client = ci >= 0 ? process.argv[ci + 1] : 'epic';
 
 /** Files of a pack in memory: { path, name, offset, buf } (PFN2 by name; "OLD" nodes carved, name from the old index). */
 function packFiles(file) {
@@ -73,7 +71,7 @@ const ser = (n, tex) => ({
 });
 
 function exportEpic() {
-  const PACKS = clientPath(baseClient('blackout'), 'Pack');
+  const PACKS = clientPath('Pack');
   const OUT = assetPath('ui', 'classic');
   const TEX = { 3: 'source01', 199: 'source02', 1750: 'grade' };
   fs.mkdirSync(path.join(OUT, 'atlas'), { recursive: true });
@@ -91,10 +89,8 @@ function exportEpic() {
 }
 
 function exportCross() {
-  const KEY = baseClient('cross');
-  const CLIENT = clientPath(KEY);
-  const PACKS = path.join(CLIENT, 'Pack');
-  const OUT = assetPath('ui', KEY);
+  const PACKS = clientPath('Pack');
+  const OUT = assetPath('ui', 'cross');
   fs.mkdirSync(path.join(OUT, 'atlas'), { recursive: true });
   // Gui texture path -> key ("gui/main/ui_source01.i3i"); pack paths may carry "D:/PointBlank_Resource/BrazilQA/".
   const key = (p) => { const s = p.replace(/\\/g, '/').toLowerCase(), i = s.search(/(^|\/)gui\//); return i < 0 ? s : s.slice(s[i] === '/' ? i + 1 : i); };
@@ -107,9 +103,9 @@ function exportCross() {
   const walkDir = (dir) => fs.readdirSync(dir, { withFileTypes: true }).forEach((e) => {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) walkDir(p);
-    else if (/\.i3i$/i.test(e.name)) { const k = key(path.relative(CLIENT, p)); if (!lib.has(k)) lib.set(k, () => fs.readFileSync(p)); }
+    else if (/\.i3i$/i.test(e.name)) { const k = key(path.relative(clientPath(), p)); if (!lib.has(k)) lib.set(k, () => fs.readFileSync(p)); }
   });
-  walkDir(path.join(CLIENT, 'Gui'));
+  walkDir(clientPath('Gui'));
 
   const atlases = new Map(), missing = new Set();
   let total = 0, orphans = 0;
@@ -152,6 +148,7 @@ function exportCross() {
   }
 
   const strPack = packFiles(path.join(PACKS, 'String.i3Pack')).files.find((e) => e.name === 'String_Brazil.txt');
+  if (!strPack) fail('String.i3Pack has no String_Brazil.txt', MISSING_INPUT);
   const strings = {};
   for (const line of strPack.buf.toString('utf16le').replace(/^\uFEFF/, '').split(/\r?\n/)) {
     const tab = line.indexOf('\t');
@@ -162,5 +159,6 @@ function exportCross() {
   console.log(`total ${total} controls, ${orphans} orphans, ${atlases.size} atlases${missing.size ? `, missing textures: ${[...missing].join(', ')}` : ''}`);
 }
 
-if (client === 'cross') exportCross();
+// --cross: the Cross UI windows (ui/cross); else the EpicBlackout ones (ui/classic)
+if (process.argv.includes('--cross')) exportCross();
 else exportEpic();

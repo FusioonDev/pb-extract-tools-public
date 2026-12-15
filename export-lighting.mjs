@@ -6,7 +6,7 @@
 // Every value is read from the original client data; the layouts come from the clean 2017 DLLs/exe
 // (Clients/PBCross, the only map client). See docs/LIGHTING.md for the full derivation.
 //
-//  stage     Stage.pef (decoded: extracted/pef-cross/br/Stage.json) "Ambient" / "DefaultDiffuse" (I3COLOR, /255).
+//  stage     Stage.pef (decoded: Stage.pef (lib/pef.mjs)) "Ambient" / "DefaultDiffuse" (I3COLOR, /255).
 //            CStageBattle::LoadProperties (exe 0x764080): Ambient -> i3SceneGraphContext::setAmbient -> g_vAmbient;
 //            DefaultDiffuse -> fallback material diffuse of characters (CGameCharaMaterialContext, exe 0x821e50).
 //  light     <Map>_SubData.i3Pack  Light/<Map>_Light0.i3Light : i3LightAttr persist block (i3Light::OnLoad,
@@ -25,7 +25,8 @@
 //            with an RGBA colour per triangle. Characters query it with a sphere every 0.033 s and use
 //            avg(rgb * 2 / 255) as their material diffuse (exe 0x821e50 -> 0x821ae0 i3MaterialAttr::GetDiffuse).
 
-import { assetPath, packSourceWith, pefDirOf, rel } from './lib/paths.mjs';
+import { assetPath, clientPath, packFile, rel } from './lib/paths.mjs';
+import { pef } from './lib/pef.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,16 +40,16 @@ const MAPS_DIR = assetPath('maps');
 const STAGE_ALIAS = { a_blowcity: 'Blowcity' };
 
 /**
- * web map dir -> { pack, dir, key }. Same source as tools/export-maps-2017.mjs: maps/<dir>/visual.json "source" is the
- * pack tools/export-visual.mjs read, from the first content client that has it (Cross first).
+ * web map dir -> { pack, dir }. Same source as tools/export-maps-2017.mjs: maps/<dir>/visual.json "source" is the
+ * pack tools/export-visual.mjs read, in the client's Pack folder.
  */
 export function resolveMap(mapId) {
   const vjFile = path.join(MAPS_DIR, mapId, 'visual.json');
   if (!fs.existsSync(vjFile)) throw new Error(`no maps/${mapId}/visual.json`);
   const pack = JSON.parse(fs.readFileSync(vjFile, 'utf8')).source.replace(/\.i3Pack$/i, '');
-  const src = packSourceWith(`${pack}.i3Pack`);
-  if (!src) throw new Error(`${pack}.i3Pack not found in any client Pack`);
-  return { pack, dir: src.dir, key: src.key };
+  const dir = clientPath('Pack');
+  if (!packFile(dir, `${pack}.i3Pack`)) throw new Error(`client has no Pack/${pack}.i3Pack`);
+  return { pack, dir };
 }
 
 /** Stage.pef key of a map: the key equal to the pack name ignoring case. */
@@ -201,7 +202,7 @@ function readLightVolume(files, pack) {
 
 export function exportLighting(mapId, { outRoot = assetPath('maps'), log = console.log } = {}) {
   const m = resolveMap(mapId);
-  const stageAll = JSON.parse(fs.readFileSync(pefDirOf(m.key, 'br', 'Stage.json'), 'utf8')).Stage;
+  const stageAll = pef('Stage').Stage;
   m.stage = stageKey(mapId, m.pack, stageAll);
   const st = m.stage && stageAll[m.stage];
   // DeadTown has a map pack but no Cross Stage.pef entry. Cross exe (PointBlank.exe, CStageBattle::LoadProperties 0x759920):
@@ -222,7 +223,7 @@ export function exportLighting(mapId, { outRoot = assetPath('maps'), log = conso
     map: mapId,
     sources: {
       packDir: rel(m.dir),
-      stage: `Stage.pef [${m.stage}] (extracted/pef-${m.key}/br/Stage.json)`,
+      stage: `Stage.pef [${m.stage}]`,
       light: light?.file ?? null, transform: xf ? `${xf.file} @${xf.offset}` : null,
       world: w?.file ?? null, lightVolume: lv?.file ?? null,
     },

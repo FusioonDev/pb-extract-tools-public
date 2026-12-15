@@ -9,7 +9,7 @@
 // PB_JOBS=N: entries (one per item / default helmet, all families) built N at a time in worker threads (default min(4, cores)).
 //
 // Source (PBCross Pack, Equip_*.i3Pack; no fallback client):
-//   extracted/pef-cross/br/Equipment.json  Equipment.{Mask,Beret,Event,Head}.<key> = { ResLocalPath, ResPostName,
+//   Equipment.pef (lib/pef.mjs)  Equipment.{Mask,Beret,Event,Head}.<key> = { ResLocalPath, ResPostName,
 //   DiffuseTexture?, EmblemTexture? }. The client loads  Pack/Equip_<ResLocalPath with / -> _>.i3Pack  and, per
 //   character family, the scene  <Family>_Mask_<ResPostName>.I3S (masks) / <Family>_<ResPostName>.I3S (others); each
 //   <Family>_*.I3CHR names its I3S (i3SceneGraphInfo). DiffuseTexture / EmblemTexture replace the scene's diffuse map
@@ -37,27 +37,28 @@
 // GLB layout = weapons: AxisRotate (i3 -> three) > HelmetDummy (origin) > meshes; the runtime strips AxisRotate and
 // parents HelmetDummy's content to HelmetPointDummy (src/game/charEquip.ts). Never deletes public/assets folders:
 // files are overwritten in place.
-import { assetPath, baseClient, clientPath, dbInitPathOpt, oldServerPathOpt, pefDir, rel, webPath } from './lib/paths.mjs';
+import { assetPath, clientPath, dbInitPathOpt, oldServerPathOpt, packFile, rel } from './lib/paths.mjs';
+import { pef } from './lib/pef.mjs';
+import { shopItemNames, visibleShopIds } from './lib/server.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
 import { scanI3R2 } from './i3r2/i3r2.mjs';
 import { IDENTITY, readBody, readSkeleton, collectBodyMeshes, plainIndices } from './i3r2/skin.mjs';
 import { GLB, checkGLB, stem } from './i3r2/skin-glb.mjs';
 import { parsePack, decodeContent } from './i3pack/unpack.mjs';
-import { packTextures, materialFactory, buildPrimitive, addSkeletonNodes } from './export-model.mjs';
+import { loadPack, packTextures, materialFactory, buildPrimitive, addSkeletonNodes } from './export-model.mjs';
 
-const PACKS = clientPath(baseClient('cross'), 'Pack');
+const PACKS = clientPath('Pack');
 const ASSETS = assetPath();
 const OUT = path.join(ASSETS, 'equip');
 const MAX_TEX = 512;
 const JOBS = Number(process.env.PB_JOBS) || Math.min(4, os.availableParallelism());
 const rj = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 
-const NOTE = 'Head accessories of the PB 2017 client per character family. entries[key].files[family] = GLB (AxisRotate > HelmetDummy > meshes), attached at the chara HelmetPointDummy. replacesHelmet = beret / hat / helmet (drawn instead of the default helmet); masks are worn under it. charas[id].helmet = the default helmet entry, null = costume with its own head (none). items = server itemId -> entry ([INFERIDO] 3.123 key <-> 2017 name match). [INFERIDO] parts-built charas of another client (V3.24) take the family of the character their item name starts with (AcidPol = SWAT_Male, KeenEyes = SWAT_Female, RedBulls = REBEL_Male, Tarantula = REBEL_Female) and no default helmet (their parts give the head).';
+const NOTE = 'Head accessories of the PB 2017 client per character family. entries[key].files[family] = GLB (AxisRotate > HelmetDummy > meshes), attached at the chara HelmetPointDummy. replacesHelmet = beret / hat / helmet (drawn instead of the default helmet); masks are worn under it. charas[id].helmet = the default helmet entry, null = costume with its own head (none). items = server itemId -> entry ([INFERIDO] 3.123 key <-> 2017 name match). [INFERIDO] parts-built charas of another client (V3.24) take the family of the character their item name starts with (AcidPol = SWAT_Male, KeenEyes = SWAT_Female, RedBulls = REBEL_Male, Tarantula = REBEL_Female).';
 
 export const FAMILIES = ['SWAT_Male', 'SWAT_Female', 'REBEL_Male', 'REBEL_Female', 'ViperRed', 'D-Fox', 'Leopard', 'Hide', 'Bella', 'Chou'];
 
@@ -199,7 +200,7 @@ const SLOT = { 7: 'head', 8: 'face', 27: 'beret' };
 const CATS = { 7: ['Event', 'Head', 'Mask'], 8: ['Mask'], 27: ['Beret'] };
 
 // Server item key per id: the system_shop rows of the server DB seed (--server: old/runtime/db-init/*.sql, or the pg_dump
-// COPY block of db/init/001_init.sql in the public layout; item_name = the equipment key "A_F_Jason_Latin_Trinidad" where the seed kept it), then itemNames.json (the same table's snapshot,
+// COPY block of db/init/001_init.sql in the public layout; item_name = the equipment key "A_F_Jason_Latin_Trinidad" where the seed kept it), then the seed's names and ItemStatistics.xml (lib/server.mjs shopItemNames,
 // keys or display names). Keys first: a display name ("Skull Mask") can match another Cross entry than the key.
 function serverItemKeys() {
   const pairs = [];
@@ -208,7 +209,7 @@ function serverItemKeys() {
     for (const m of fs.readFileSync(path.join(dir, f), 'utf8').matchAll(/\((\d{6,7}), '(A_[FHE]_[^']+)'/g)) pairs.push([+m[1], m[2]]);
   const pub = dbInitPathOpt('001_init.sql');
   if (pub && fs.existsSync(pub)) for (const m of fs.readFileSync(pub, 'utf8').matchAll(/^(\d{6,7})\t(A_[FHE]_[^\t]+)\t/gm)) pairs.push([+m[1], m[2]]);
-  for (const [id, [n]] of Object.entries(rj(webPath('src/lobby/state/data/itemNames.json')).names)) pairs.push([+id, n]);
+  for (const [id, [n]] of Object.entries(shopItemNames())) pairs.push([+id, n]);
   return pairs;
 }
 
@@ -259,14 +260,10 @@ export function mapItems(e17) {
 }
 
 function soldIds() {
-  try {
-    const out = execFileSync('docker', ['exec', 'pb-postgres-local', 'psql', '-U', 'postgres', '-d', 'pb', '-At', '-c',
-      'select item_id from system_shop where item_visible and item_id/100000 in (7,8,27)'], { encoding: 'utf8' });
-    const ids = new Set(out.split(/\r?\n/).filter(Boolean).map(Number));
-    if (ids.size) return { ids, source: 'system_shop (item_visible)' };
-  } catch { /* no DB */ }
-  const names = rj(webPath('src/lobby/state/data/itemNames.json')).names;
-  return { ids: new Set(Object.keys(names).map(Number).filter((i) => SLOT[Math.floor(i / 100000)])), source: 'itemNames.json (no DB)' };
+  const sold = (ids) => new Set([...ids].filter((i) => SLOT[Math.floor(i / 100000)]));
+  const visible = sold(visibleShopIds());
+  if (visible.size) return { ids: visible, source: 'system_shop (item_visible) of db/init/001_init.sql' };
+  return { ids: sold(Object.keys(shopItemNames()).map(Number)), source: 'server item names (no public DB seed)' };
 }
 
 const sceneNames = (cat, post, fam) => (cat === 'Mask' ? [`${fam}_Mask_${post}.I3S`, `${fam}_${post}.I3S`] : [`${fam}_${post}.I3S`, `${post}_${fam}_Beret.I3S`]);
@@ -324,13 +321,104 @@ function buildEntries(plan) {
   });
 }
 
+// ---- V3.24 layout: Equipment.pef Head / Facegear / Beret items ----------------------------------------------------------
+// Each item is one model for every body. Its name per team = V2_Info (else V1_Info) ResName_Blue / _Red, else ResPostName, as
+// export-avatar.mjs. Common._Transform[_Blue|_Red][<body>] = [x, y, z, scale] places it on the body's Bone_HeadGearAttach
+// (Bone_FaceGearAttach has the same place; the whole-body packs lack both, their HelmetPointDummy sits there); body = Character.pef ResPostName (M_M_AcidPol). The model: <name>.i3Pack's own scene, else the shared model
+// of its kind (SHARED) under the item's own maps, which are in <name>.i3Pack or in a variation pack (*_Vari*).
+// A chara wears its PartsList head and face items by default. A Skin whose Common._Equipment.Headgear is 0 wears none.
+const SLOTS = { Head: 'head', Facegear: 'face', Beret: 'beret' };
+// [INFERIDO] no table names the shared model: by kind, and for berets by the variation pack that holds their maps
+const SHARED = [
+  [/^A_F_Jason_WC2014_/, 'A_F_Jason_Vari_Worldcup2014'], [/^A_F_Jason_.*Half/, 'A_F_Jason_Half_Mask'], [/^A_F_Jason_/, 'A_F_Jason_Vari_Flat'],
+  [/^A_F_Frail/, 'A_F_Frail-Skull'], [/^A_F_Mirror_/, 'A_F_Mirror_Black'], [/^A_H_CQ_Alien/, 'A_H_CQ_Alien-BlueEye'],
+  [/^A_E_Beret_(Bope|Star-)/, 'A_E_Beret_CrossSword'], [/^A_E_Beret_/, 'A_E_Beret_Black'],
+  [/^O_H_Hide_/, 'O_H_Hide_Ori'], [/^O_H_ViperRed_/, 'O_H_ViperRed_Ori'],
+];
+const MAP_KIND = /_(diff|norm|spec|ref|emissive)$/;
+const avatarPacks = new Map();
+/** <name>.i3Pack: { P: loadPack result or null without a scene, tex }, null = no such pack */
+function avatarPack(name) {
+  if (!avatarPacks.has(name)) {
+    const file = packFile(PACKS, `${name}.i3Pack`);
+    let r = null;
+    if (file) {
+      let P = null;
+      try { P = loadPack(path.basename(file, path.extname(file)), { packDir: PACKS }); } catch { /* maps only */ }
+      r = { P, pack: path.basename(file), tex: P?.tex ?? packTextures(fs.readFileSync(file), file) };
+    }
+    avatarPacks.set(name, r);
+  }
+  return avatarPacks.get(name);
+}
+
+/** The scene + map overrides of item name `name` for a team, null = the client has neither its model nor its maps. */
+function avatarModel(name, team, variations) {
+  const own = avatarPack(name) ?? avatarPack(name.replace(/_(Blue|Red)$/, '')), base = name.replace(/_(Blue|Red)$/, '');
+  const model = own?.P ? own : avatarPack(SHARED.find(([re]) => re.test(name))?.[1]);
+  if (!model?.P) return null;
+  // the 2014 World Cup masks' maps: A_F_Jason_WC2014_Iran -> A_F_WC_Iran2014_Diff
+  const stems = [`${base}_${team}`, ...(own?.P ? [] : [base, base.replace(/^A_F_Jason_WC2014_(.+)$/, 'A_F_WC_$12014')])];
+  // a maps-only pack is this item's alone, so its maps count under any name (O_H_Hide_Black holds F_H_Hide_Black_Diff)
+  const ownStem = (kind) => (own && !own.P ? [...own.tex.stems].find((s) => s.endsWith(`_${kind}`) && !/_(super|target|plus)_/.test(s)) : null);
+  const map = (kind) => {
+    for (const s of stems) for (const t of [own?.tex, ...variations]) { const m = t?.get(`${s}_${kind}`); if (m) return m; }
+    const s = ownStem(kind);
+    return s ? own.tex.get(s) : null;
+  };
+  if (!own?.P && !map('diff')) return null;
+  const tex = { get: (p) => { const kind = MAP_KIND.exec(stem(p))?.[1]; return (kind && map(kind)) || model.tex.get(p); } };
+  return { d: model.P.d, scene: model.P.scene, pack: model.pack, tex, name: model.P.body.name, id: `${model.pack}|${map('diff')?.srcPath ?? ''}` };
+}
+
+function exportAvatarHeadgear(e17, chars) {
+  const variations = fs.readdirSync(PACKS).filter((f) => /^A_[FHE]_.*_Vari(ation)?_?.*\.i3Pack$/i.test(f)).map((f) => avatarPack(path.basename(f, path.extname(f))).tex);
+  const entries = {}, items = {}, keyOfItem = new Map(), missing = [];
+  for (const [cat, slot] of Object.entries(SLOTS)) for (const [k, v] of Object.entries(e17[cat] ?? {})) {
+    const info = v.V2_Info ?? v.V1_Info ?? {};
+    const models = ['Blue', 'Red'].map((team) => {
+      const names = [info[`ResName_${team}`] ?? info.ResPostName, v.V1_Info?.ResPostName].filter(Boolean);
+      for (const n of names) { const m = avatarModel(n, team, variations); if (m) return { team, m }; }
+      return { team, m: null };
+    });
+    const key = k.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const one = models[0].m?.id === models[1].m?.id, fits = {}, sources = new Set();
+    let file = null;
+    for (const { team, m } of models) {
+      if (!m) { missing.push(`${cat}.${k} ${team}`); continue; }
+      if (!one || !file) {
+        const r = exportScene(m, { key, family: one ? 'all' : team.toLowerCase(), overrides: new Map() });
+        if (r.error) { missing.push(`${cat}.${k} ${team}: ${r.error}`); continue; }
+        file = r.file;
+        sources.add(r.source);
+      }
+      for (const [body, at] of Object.entries(v.Common?.[`_Transform_${team}`] ?? v.Common?._Transform ?? v._Transform ?? {})) fits[`${team.toLowerCase()}:${body}`] = { file, at };
+    }
+    if (!Object.keys(fits).length) continue;
+    entries[key] = { cat, pef: k, replacesHelmet: slot !== 'face', files: {}, fits, source: [...sources].join(' + ') };
+    if (v.ITEMID) { items[v.ITEMID] = { key, slot, name3: k }; keyOfItem.set(v.ITEMID, key); }
+  }
+  const byItem = new Map(Object.values(pef('Character').Character).filter((v) => v?.ITEMID).map((v) => [v.ITEMID, v]));
+  const skins = new Map(Object.values(e17.Skin ?? {}).map((v) => [v.ITEMID, v]));
+  const charas = {};
+  for (const c of chars) {
+    const def = [c.itemId, ...(c.itemIds ?? [])].map((id) => byItem.get(id)).find(Boolean);
+    if (!def || skins.get(def.PartsList?.ResDftPartSkin)?.Common?._Equipment?.Headgear === 0) continue;
+    const worn = (part) => keyOfItem.get(def.PartsList?.[part]) ?? null;
+    charas[c.id] = { family: familyOf(c).family, fit: `${c.team}:${def.ResPostName}`, helmet: worn('ResDftPartHead'), mask: worn('ResDftPartFace') };
+  }
+  const index = { generated: new Date().toISOString(), note: `${NOTE} V3.24 layout: entries[key].fits["team:body"] = { file, at: [x, y, z, scale] } on the attach bone, for charas[id].fit; charas[id].helmet / mask = its own default items. Recolours use the shared model of their kind [INFERIDO].`, attach: 'Bone_HeadGearAttach', charas, entries, items };
+  fs.mkdirSync(OUT, { recursive: true });
+  fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify(index));
+  if (missing.length) console.log(`no model or maps in the client (some maps are Git LFS pointer files) for ${missing.length}: ${missing.join(', ')}`);
+  console.log(`V3.24 layout: ${Object.keys(entries).length} items, ${Object.keys(charas).length} charas -> ${rel(OUT)}`);
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const chars = rj(path.join(ASSETS, 'chars/index.json')).chars;
-  const costumes = costumeCharas(chars, rj(path.join(ASSETS, baseClient('cross'), 'config/character.json')));
-  // [INFERIDO] another client's character (V3.24 parts) keeps the head its parts give it: no default helmet, as a costume
-  // (the helmets come from Cross Equip packs: a chara of another client is own-head whatever client is the base)
-  const ownHead = (c) => costumes.has(c.id) || (c.client ?? 'cross') !== 'cross';
+  const costumes = costumeCharas(chars, rj(path.join(ASSETS, 'cross', 'config/character.json')));
+  const ownHead = (c) => costumes.has(c.id);
   if (args.includes('--charas')) {
     const file = path.join(OUT, 'index.json'), index = rj(file);
     for (const id of costumes) if (index.charas[id]) index.charas[id].helmet = null;
@@ -342,7 +430,9 @@ async function main() {
     console.log(`costume charas (no default helmet): ${[...costumes].join(', ')}; ${added.length} charas added -> ${rel(file)}`);
     return;
   }
-  const e17 = rj(pefDir('br', 'Equipment.json')).Equipment;
+  const e17 = pef('Equipment').Equipment;
+  // V3.24 layout (Head.A_H_*, Facegear, Belt ...; no HelmetDefault, no Mask): one scene per item, worn by every body
+  if (!e17.Head?.HelmetDefault) return exportAvatarHeadgear(e17, chars);
   const mapped = mapItems(e17);
   const sold = soldIds();
   const want = Object.entries(mapped).filter(([id]) => args.includes('--all') || sold.ids.has(Number(id)));

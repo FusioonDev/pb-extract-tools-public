@@ -10,13 +10,13 @@
 //   c5_bomb          Weapon_C5 / C5.I3S            (C5, C5_D, C5_EV)
 //   c5_cny_2015_bomb Weapon_C5_CNY-2015 / C5_CNY-2015.I3S (own textures)
 //   <skin>_bomb      base brick geometry + the diffuse map of the skin glb already exported by export-batch (same atlas)
-import { assetPath, clientPath, baseClient } from './lib/paths.mjs';
+import { assetPath, clientPath } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { exportWeapon } from './export-model.mjs';
 
-const PACKS = clientPath(baseClient('cross'), 'Pack'); // Cross only by default (--client <key> for a diagnostic run)
+const PACKS = clientPath('Pack');
 const MODELS = assetPath('weapons', 'models');
 const IDX = path.join(MODELS, 'index.json');
 const log = console.log;

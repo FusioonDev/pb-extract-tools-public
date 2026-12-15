@@ -19,12 +19,11 @@
 // the barrel points +Z, the muzzle is the bone node "FXDummy" (listed as `muzzle` in index.json / extras).
 // Only plain IIA2 index arrays (key == 0) are exported; keyed geometries are skipped and counted.
 
-import { assetPath, clientPath, rel, baseClient, cachePath } from './lib/paths.mjs';
+import { assetPath, clientPath, rel } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { threadId } from 'node:worker_threads';
 import { scanI3R2 } from './i3r2/i3r2.mjs';
 import { mul } from './i3r2/scene.mjs';
 import { IDENTITY, invert, decompose, xformPoint, xformDir, readBody, readSkeleton, collectBodyMeshes, plainIndices, scanConvexHulls } from './i3r2/skin.mjs';
@@ -33,9 +32,9 @@ import { parsePack, decodeContent } from './i3pack/unpack.mjs';
 import { charaClips, addClips } from './export-anim.mjs';
 import { ddsOf, hasAlphaFast } from './export-visual.mjs';
 
-const GAME = clientPath(baseClient('br3123'));
+const GAME = clientPath();
 const PACKS = path.join(GAME, 'Pack');
-const OUT = process.env.PB_OUT_ROOT || assetPath(); // PB_OUT_ROOT: tools/export-model-dds.mjs writes to a temp dir
+const OUT = assetPath();
 export const AXIS = [-1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1]; // i3 asset (Z-up) -> three (Y-up), row vector
 
 const DEFAULTS = {
@@ -59,20 +58,25 @@ const zoneOf = (n) => ZONES[(n.match(/^([A-Z]+)_/) || [])[1]] || 'body';
 
 // packDir: client Pack folder; texFallback: other pack files (same pack name in the other clients) searched for
 // textures the pack itself does not carry. maxTex: longest texture side kept (larger maps are box-downscaled).
-// texOverride(path) -> I3IB entry | null: replacement maps (weapon skins, see export-batch.mjs).
-export function loadPack(packName, { packDir = PACKS, texFallback = [], maxTex = 0, texOverride = null, i3s = null } = {}) {
+// texOverride(path) -> I3IB entry | null: replacement maps (weapon skins, see export-batch.mjs). dds: also write each texture's
+// DXT blocks as <name>.dds next to its PNG (see materialFactory).
+// A pack can hold several models (Weapon_C5: BombTrigger.I3S = the hand detonator, C5.I3S = the brick; V3.24 Chara_SWAT_Male:
+// a one-LOD SWAT_Juno.i3s before SWAT_Male.I3S). The body scene stored as <i3s>.I3S when given (an error without it), else for a
+// Chara_<name> pack the one stored as <name>.I3S, else the first scene with a body (weapon packs: Weapon_C5's first is the
+// detonator the player holds).
+export function bodyScene(d, packName, i3s = null) {
+  const own = i3s ?? (/^Chara_/i.test(packName) ? packName.slice(6) : null);
+  const base = own && parsePack(d).nodes.flatMap((n) => n.files).find((x) => x.name.toLowerCase() === own.toLowerCase() + '.i3s')?.offset;
+  if (i3s && base === undefined) throw new Error(`${packName}: no ${i3s}.I3S`);
+  const bodies = scanI3R2(d).filter((b) => b.objects.some((o) => o.cls === 'i3Body'));
+  const scene = bodies.find((b) => b.base === base) ?? (i3s ? null : bodies[0]);
+  if (!scene) throw new Error(`${packName}: no i3Body scene`);
+  return scene;
+}
+export function loadPack(packName, { packDir = PACKS, texFallback = [], maxTex = 0, texOverride = null, i3s = null, dds = false } = {}) {
   const file = path.join(packDir, packName + '.i3Pack');
   const d = fs.readFileSync(file);
-  // i3s: a pack can hold several models (Weapon_C5: BombTrigger.I3S = the hand detonator, C5.I3S = the brick): pick the
-  // scene stored as that file, else the first one with a body
-  let base = null;
-  if (i3s) {
-    const f = parsePack(d).nodes.flatMap((n) => n.files).find((x) => x.name.toLowerCase() === i3s.toLowerCase() + '.i3s');
-    if (!f) throw new Error(`${packName}: no ${i3s}.I3S`);
-    base = f.offset;
-  }
-  const scene = scanI3R2(d).find((b) => b.objects.some((o) => o.cls === 'i3Body') && (base === null || b.base === base));
-  if (!scene) throw new Error(`${packName}: no i3Body scene`);
+  const scene = bodyScene(d, packName, i3s);
   const body = readBody(d, scene, scene.objects.find((o) => o.cls === 'i3Body'));
   const own = packTextures(d, packName);
   const fallback = (p) => { // fallback packs are opened one by one, only on a miss (and cached across exports)
@@ -84,7 +88,7 @@ export function loadPack(packName, { packDir = PACKS, texFallback = [], maxTex =
     return null;
   };
   const tex = { get: (p) => texOverride?.(p) || own.get(p) || fallback(p) };
-  return { d, scene, body, tex, maxTex, source: file, ddsOnly: process.env.PB_DDS_ONLY === '1' };
+  return { d, scene, body, tex, maxTex, source: file, dds };
 }
 
 const FALLBACK_CACHE = new Map();
@@ -138,28 +142,24 @@ export function shrinkRGBA(rgba, w, h, max) {
   return { rgba, w, h };
 }
 
-// Decode + box-downscale + PNG of one texture, cached on disk (<extracted>/cache/tex) under a hash of the texels it comes from
-// and of every setting that changes the bytes (maxTex, opaque, PB_PNG_LEVEL). A hit returns the bytes the encoder wrote before.
-// Cache file = 1 byte hasAlpha, then the PNG.
+// Decode + box-downscale + PNG of one texture, kept in memory for this process under a hash of the texels it comes from
+// and of every setting that changes the bytes (maxTex, opaque, PB_PNG_LEVEL): a texture many models share is encoded once.
 const texelBytes = (t) => (t.kind === 'raw' ? t.w * t.h * t.bpp : Math.max(1, (t.w + 3) >> 2) * Math.max(1, (t.h + 3) >> 2) * (t.kind === 'dxt1' ? 8 : 16));
+const encoded = new Map(); // key -> { png, hasAlpha, w, h }; emptied past 256 MB, so a whole-client run stays bounded
+let encodedBytes = 0;
 function encodeTexture(t, opaque, maxTex) {
   const key = createHash('sha256').update(JSON.stringify([t.kind, t.w, t.h, t.bpp ?? 0, t.format, maxTex, opaque, PNG_LEVEL]))
     .update(t.buf.subarray(t.data, t.data + texelBytes(t))).digest('hex');
-  const file = cachePath('tex', key + '.bin');
-  try {
-    const hit = fs.readFileSync(file);
-    return { png: hit.subarray(1), hasAlpha: hit[0] === 1 };
-  } catch { /* miss: decode and encode below */ }
+  const hit = encoded.get(key);
+  if (hit) return hit;
   const sh = shrinkRGBA(decodeI3IB(t.buf, t), t.w, t.h, maxTex);
   let minA = 255;
   if (!opaque) for (let i = 3; i < sh.rgba.length; i += 4) if (sh.rgba[i] < minA) minA = sh.rgba[i];
   const hasAlpha = minA < 250;
-  const png = encodePNG(sh.rgba, sh.w, sh.h, hasAlpha);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${threadId}`; // workers can race on one key: each writes its own tmp
-  fs.writeFileSync(tmp, Buffer.concat([Buffer.from([hasAlpha ? 1 : 0]), png]));
-  try { fs.renameSync(tmp, file); } catch { fs.rmSync(tmp, { force: true }); } // same key = same bytes: keep the file another worker renamed in (Windows: EPERM)
-  return { png, hasAlpha };
+  const r = { png: encodePNG(sh.rgba, sh.w, sh.h, hasAlpha), hasAlpha, w: sh.w, h: sh.h };
+  if ((encodedBytes += r.png.length) > 256 << 20) { encoded.clear(); encodedBytes = r.png.length; }
+  encoded.set(key, r);
+  return r;
 }
 
 // Texture of an attr-state entry (i3TextureBindAttr / i3NormalMapBindAttr ...) -> I3IB or null.
@@ -190,20 +190,13 @@ export function materialFactory(G, P, texDir, texUri) {
     if (t.kind !== 'unsupported') {
       const name = stem(t.srcPath).replace(/[^\w.-]+/g, '_');
       fs.mkdirSync(texDir, { recursive: true });
-      let hasAlpha;
-      if (P.ddsOnly) {
-        // PB_DDS_ONLY=1 (tools/export-model-dds.mjs): no PNG/decode; the original DXT blocks go out as <name>.dds, only when the
-        // PNG would not be box-downscaled (same dimensions as the PNG already on disk).
-        let w = t.w, h = t.h;
-        while (P.maxTex && (w > P.maxTex || h > P.maxTex) && w > 1 && h > 1) { w >>= 1; h >>= 1; }
-        hasAlpha = !opaque && t.kind !== 'raw' && hasAlphaFast(t.buf, t);
-        const dds = w === t.w && h === t.h && t.kind !== 'raw' ? ddsOf(t.buf, t, hasAlpha) : null;
-        if (dds) fs.writeFileSync(path.join(texDir, name + '.dds'), dds);
-        fs.writeFileSync(path.join(texDir, name + '.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])); // placeholder: checkGLB only wants the file to exist (temp dir)
-      } else {
-        const enc = encodeTexture(t, opaque, P.maxTex);
-        hasAlpha = enc.hasAlpha;
-        fs.writeFileSync(path.join(texDir, name + '.png'), enc.png);
+      const enc = encodeTexture(t, opaque, P.maxTex), hasAlpha = enc.hasAlpha;
+      fs.writeFileSync(path.join(texDir, name + '.png'), enc.png);
+      // P.dds: the original DXT blocks + mips as <name>.dds, the GPU's copy (the PNG stays as the fallback). Only when the PNG kept
+      // the texture's size (not box-downscaled) and the DDS keeps an alpha the PNG has
+      if (P.dds && t.kind !== 'raw' && enc.w === t.w && enc.h === t.h) {
+        const ddsAlpha = !opaque && hasAlphaFast(t.buf, t);
+        if (ddsAlpha || !hasAlpha) fs.writeFileSync(path.join(texDir, name + '.dds'), ddsOf(t.buf, t, ddsAlpha));
       }
       const uri = `${texUri}/${encodeURIComponent(name)}.png`;
       if (asExtra) r = { uri, hasAlpha };
@@ -319,8 +312,8 @@ export function addSkeletonNodes(G, bones, rootChildren) {
 }
 
 // ---- weapons ------------------------------------------------------------------------------
-export function exportWeapon({ pack, id, kind, packDir = PACKS, texFallback = [], texOverride = null, i3s = null, extra = {} }, { outRoot = OUT, log = console.log, maxTex = 0 } = {}) {
-  const P = loadPack(pack, { packDir, texFallback, maxTex, texOverride, i3s });
+export function exportWeapon({ pack, id, kind, packDir = PACKS, texFallback = [], texOverride = null, i3s = null, extra = {} }, { outRoot = OUT, log = console.log, maxTex = 0, dds = false } = {}) {
+  const P = loadPack(pack, { packDir, texFallback, maxTex, texOverride, i3s, dds });
   const lod = P.body.lods[0];
   const sk = readSkeleton(P.d, P.scene, P.scene.byId.get(lod.skeleton));
   const { meshes } = collectBodyMeshes(P.d, P.scene, lod.root);
@@ -460,8 +453,8 @@ function exportCharaGLB(P, name, lod, { outDir, glbName, texUri, clips, hitboxes
 // id: output folder (default name lower-cased); packDir / animDir: client folders (animDir = Chara/<X> with the
 // i3AnimPacks, null = no embedded clips); extra: fields merged into the index entry.
 export function exportChara({ name, team, id = name.toLowerCase(), packDir = PACKS, animDir = path.join(GAME, 'Chara', name), texFallback = [], extra = {} },
-  { outRoot = OUT, log = console.log, maxTex = 0 } = {}) {
-  const P = loadPack('Chara_' + name, { packDir, texFallback, maxTex });
+  { outRoot = OUT, log = console.log, maxTex = 0, dds = false } = {}) {
+  const P = loadPack('Chara_' + name, { packDir, texFallback, maxTex, dds });
   const outDir = path.join(outRoot, 'chars', id);
   // not rmSync(outDir): anim1pv/, anim3pv/ and ui_idle/ (other exporters) live in the same folder
   fs.mkdirSync(outDir, { recursive: true });

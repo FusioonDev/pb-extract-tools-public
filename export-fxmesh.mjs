@@ -7,7 +7,7 @@
 // Model: the i3s files sit in Effect_High.i3Pack (Effect/H), the diffuse maps (Assult_Vol.i3i ...) in Effect.i3Pack.
 // The scene is the plain i3Geometry graph of tools/i3r2/scene.mjs (same reader as export-props.mjs); positions are
 // baked through the node chain (AxisRotate included) so the GLB is three.js space, origin = the mesh pivot.
-import { assetPath, clientPath, baseClient } from './lib/paths.mjs';
+import { assetPath, clientPath, rel } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +16,7 @@ import { scanI3R2 } from './i3r2/i3r2.mjs';
 import { collectMeshes, meshIndices, readAttr } from './i3r2/scene.mjs';
 import { GLB, readI3IB, decodeI3IB, encodePNG, stem, checkGLB } from './i3r2/skin-glb.mjs';
 
-const PACKS = clientPath(baseClient('cross'), 'Pack'); // Cross only by default (--client <key> for a diagnostic run)
+const PACKS = clientPath('Pack');
 const OUT = assetPath('weapons', 'fx', 'mesh');
 const MODELS = ['Assult_Vol.i3s', '870MCS_Vol.i3s', 'Mesh_glow_01.I3S', 'Mesh_VL_BG01.i3s', 'Mesh_VL_BG02.I3S', 'Mesh_VL_BG03.i3s', 'Mesh_VL_BG05.i3s'];
 
@@ -34,7 +34,7 @@ const xformP = (m, x, y, z) => [x * m[0] + y * m[4] + z * m[8] + m[12], x * m[1]
 const models = packEntries('Effect_High', 'Effect/H');
 const textures = packEntries('Effect', 'Effect');
 fs.mkdirSync(path.join(OUT, 'tex'), { recursive: true });
-const index = { source: 'PBKaybo Effect_High.i3Pack:Effect/H + Effect.i3Pack', models: {} };
+const index = { source: `${rel(path.join(PACKS, 'Effect_High.i3Pack'))}:Effect/H + Effect.i3Pack`, models: {} };
 
 for (const file of MODELS) {
   const d = slice(models, file);

@@ -9,16 +9,18 @@
 //   Skin (ResDftPartSkin != 0): one full-body suit pack, <pack>_LOD1 = 3PV, <pack>_LOD0 = 1PV arms. Replaces Upper / Lower / Glove.
 //   else Upper (Jacket), Lower (Poket), Glove: <pack>_LOD1 (3PV); Upper + Glove <pack>_LOD0 = 1PV arms
 //   face: the Character's ResPostName pack, scene <ResPostName>_X|Y|Z_LOD1 by HeadType (Skin HeadType, else the Head
-//     item's HeadType_Red / _Blue; SKIN_CUT / HEAD_CUT) [INFERIDO]. Teamband meshes are left out (TEAMBAND)
-//   Head, Face(gear), Beret, Belt, Holster: rigid packs whose root dummy (HelmetDummy, BeltDummy ...) sits on the body's
-//     Bone_<HeadGear|FaceGear|Belt|Holster>Attach bone; Head / Holster Common._Transform[_Red|_Blue][<face>] = [x, y, z, scale]
+//     item's HeadType_Red / _Blue; CUT) [INFERIDO]. Teamband meshes are left out (TEAMBAND)
+//   Head, Face(gear) and Beret are not merged: export-headgear.mjs writes them, the web client hangs them on the Head bone.
+//   Belt, Holster: rigid packs whose root dummy (BeltDummy ...) sits on the body's
+//     Bone_<Belt|Holster>Attach bone; Holster Common._Transform[_Red|_Blue][<face>] = [x, y, z, scale]
 //     on that bone [INFERIDO: layout read as translation + uniform scale]. A Skin's Common._Equipment slot 0 hides that piece
 //     [INFERIDO].
 // Each skinned piece keeps its own bind pose (one glTF skin per piece over the shared joint nodes), so pieces cut for another
 // body shape still deform as in the client. The bone hierarchy, hit boxes, ragdoll bodies (physicsSource) and the attach dummies
 // the pieces lack come from the family's base character (chars/index.json swat_female / swat_male and its Cross pack)
 // [INFERIDO: the avatar bodies share that skeleton; the piece skeletons are flat, every parent -1].
-import { assetPath, packFile, packSources, pefDirOf, rel } from './lib/paths.mjs';
+import { CLIENT, assetPath, clientPath, fail, packFile, rel, sourcePath } from './lib/paths.mjs';
+import { pefTables } from './lib/pef.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mul } from './i3r2/scene.mjs';
@@ -38,15 +40,14 @@ const round = (a, k = 4) => a.map((v) => +v.toFixed(k));
 const json = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 
 // rigid piece root dummy -> body attach bone
-const ATTACH = [[/^(Helmet|Head|Beret)/i, 'Bone_HeadGearAttach'], [/^(Face|Mask)/i, 'Bone_FaceGearAttach'], [/^Belt/i, 'Bone_BeltAttach'], [/^Holster/i, 'Bone_HolsterAttach']];
+const ATTACH = [[/^Belt/i, 'Bone_BeltAttach'], [/^Holster/i, 'Bone_HolsterAttach']];
 // Teamband_L / _R: the red / blue team armbands every suit and jacket carries. Left out on the user's request (2026-12-06).
 const TEAMBAND = /(^|\/)Teamband/i;
-// Face cut (<face>_X|Y|Z_LOD1: X full hair, Y trimmed for a cap, Z cropped for a full helmet or hood) by HeadType [INFERIDO from
-// the cut sizes and what each item covers]: a suit's 0|1|2 = X|Y|Z (swimsuit 0, ninja hood 2), 3 = the suit has its own head
-// (basketball: a second head z-fights the face) -> no face; a Head item's 0 = full helmet (O_H_Rica_Ori) -> Z, 1 = cap -> Y; no Head item -> X.
-const SKIN_CUT = ['X', 'Y', 'Z', null];
-const HEAD_CUT = ['Z', 'Y', 'X'];
-const SLOTS = [['ResDftPartHead', 'Headgear'], ['ResDftPartFace', 'Facegear'], ['ResDftPartBeret', 'Headgear'], ['ResDftPartBelt', 'Belt'], ['ResDftPartHolster', 'Holster']];
+// Face cut (<face>_X|Y|Z_LOD1: X full hair, Y trimmed for a cap, Z cropped for a full helmet or hood) by the HeadType of the suit, else of
+// the Head item [INFERIDO from what each covers]: 0|1|2 = X|Y|Z (swimsuit and goggles 0, cap 1, ninja hood and Patrol helmet 2), 3 = the
+// suit has its own head (basketball: a second head z-fights the face) -> no face.
+const CUT = ['X', 'Y', 'Z', null];
+const SLOTS = [['ResDftPartBelt', 'Belt'], ['ResDftPartHolster', 'Holster']];
 
 // ---- pack loading -----------------------------------------------------------------------------------------------
 const packCache = new Map();
@@ -219,10 +220,10 @@ const owned = new Set(index.chars.filter((e) => !e.assembled).flatMap((e) => e.i
 const famEntry = Object.fromEntries(['swat_female', 'swat_male'].map((id) => [id, index.chars.find((e) => e.id === id)]));
 const famPack = {};
 const entries = [], skipped = [];
-for (const src of packSources()) {
-  const cf = pefDirOf(src.key, 'br', 'Character.json'), ef = pefDirOf(src.key, 'br', 'Equipment.json');
-  if (!fs.existsSync(cf) || !fs.existsSync(ef)) continue;
-  const C = json(cf).Character ?? {}, E = json(ef).Equipment ?? json(ef);
+const src = { key: path.basename(CLIENT), dir: clientPath('Pack') };
+const cf = pefTables().get('Character'), ef = pefTables().get('Equipment');
+if (cf && ef) {
+  const C = cf.Character ?? {}, E = ef.Equipment ?? ef;
   const equip = new Map();
   for (const [group, o] of Object.entries(E)) for (const [k, v] of Object.entries(o ?? {})) if (v?.ITEMID) equip.set(v.ITEMID, { group, key: k, v });
   for (const [cname, c] of Object.entries(C)) {
@@ -234,7 +235,7 @@ for (const src of packSources()) {
     const face = c.ResPostName, family = /^F_/.test(face) ? 'swat_female' : 'swat_male';
     const skin = part('ResDftPartSkin');
     const head = part('ResDftPartHead');
-    const cut = skin ? SKIN_CUT[skin.v.HeadType ?? 0] : HEAD_CUT[head?.v[`HeadType_${T}`] ?? 2];
+    const cut = CUT[(skin ? skin.v.HeadType : head?.v[`HeadType_${T}`] ?? head?.v.HeadType) ?? 0];
     const want = []; // [pack, 3pv scene, arms scene | null]
     if (skin) want.push([res(skin), `${res(skin)}_LOD1`, `${res(skin)}_LOD0`]);
     else for (const [f, arms] of [['ResDftPartJacket', true], ['ResDftPartPoket', false], ['ResDftPartGlove', true]]) { const p = part(f); if (p) want.push([res(p), `${res(p)}_LOD1`, arms ? `${res(p)}_LOD0` : null]); }
@@ -246,7 +247,8 @@ for (const src of packSources()) {
     const lost = sk3.filter((x) => !x.P).map((x) => `${x.pack}:${x.s}`);
     if (lost.length || !sk3.length) { skipped.push({ name: cname, why: `missing ${lost.join(', ')}` }); console.log(`avatar ${cname}: SKIP missing ${lost.join(', ')}`); continue; }
     if (DRY) { console.log(`avatar ${cname} (${src.key}) item=${c.ITEMID} ${team} face=${face}/${cut} pieces=${want.map((w) => w[0]).join('+')} rigid=${rigidWant.map(([p]) => res(p)).join('+')}`); continue; }
-    famPack[family] ??= loadPack(famEntry[family].pack.replace(/\.i3Pack$/i, ''), { packDir: packSources()[0].dir });
+    // the pack batch took the family from: the --fallback client's when this client only has a stub
+    famPack[family] ??= loadPack(famEntry[family].pack.replace(/\.i3Pack$/i, ''), { packDir: path.dirname(sourcePath(famEntry[family].source) ?? fail(`no client folder for ${famEntry[family].source}`)) });
     const rigid = [];
     for (const [p] of rigidWant) {
       const P = piece(src.dir, res(p), null);

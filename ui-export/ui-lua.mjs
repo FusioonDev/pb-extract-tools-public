@@ -17,7 +17,7 @@
 // Keys are STBL_IDX_* / STR_* ids of the client string table; resolve them with pt-BR.json (ui-strings.mjs).
 // First binding wins when a script sets the same control more than once (state-dependent captions).
 
-import { clientPath, rel, baseClient } from '../lib/paths.mjs';
+import { clientPath, rel } from '../lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,7 +25,7 @@ import { OUT, writeJSON } from './lib.mjs';
 import { parsePack, decodeContent } from '../i3pack/unpack.mjs';
 import { parseChunk, decompileAll, listing } from './lua51.mjs';
 
-const PACK = clientPath(baseClient('kaybo'), 'Pack', 'UI_Re2_Script.i3Pack');
+const PACK = clientPath('Pack', 'UI_Re2_Script.i3Pack');
 
 export function* iterLuab(pack = PACK) {
   const d = fs.readFileSync(pack);

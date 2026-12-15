@@ -1,7 +1,3 @@
 out/
 node_modules/
-pbx.config.json
-extracted/
-snapshots/
-logs/
 *.log

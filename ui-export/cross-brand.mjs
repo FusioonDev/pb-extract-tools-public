@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Point Blank Cross brand art -> ui/cross/brand/ (web-poc index.html favicon, main.ts battle overlay logo).
-//   pbx ui cross-brand
+//   pbx run cross-brand <client> <out>
 // icon.png / icon.ico: the window icon of Clients/PBCross/PointBlank.exe (PE .rsrc RT_GROUP_ICON 14 + RT_ICON 3).
 //   icon.ico keeps every size of the group; icon.png is the largest one (PNG data as is, DIB 32 bpp decoded).
 // logo.png: the POINT BLANK wordmark cut from the Cross login art (Pack/UI_Loading.i3Pack Login.i3i, 1024 x 1024, the
@@ -9,13 +9,13 @@
 //   (ID / PASSWORD fields) is baked into it; the web login form sits over those fields.
 import fs from 'node:fs';
 import path from 'node:path';
-import { assetPath, baseClient, clientPath } from '../lib/paths.mjs';
+import { assetPath, clientPath } from '../lib/paths.mjs';
 import { parsePack, carveNamed, decodeContent } from '../i3pack/unpack.mjs';
 import { readI3IB, decodeI3IB, encodePNG } from '../i3r2/skin-glb.mjs';
 
-const EXE = clientPath(baseClient('cross'), 'PointBlank.exe');
-const PACK = clientPath(baseClient('cross'), 'Pack', 'UI_Loading.i3Pack');
-const OUT = assetPath('ui', baseClient('cross'), 'brand');
+const EXE = clientPath('PointBlank.exe');
+const PACK = clientPath('Pack', 'UI_Loading.i3Pack');
+const OUT = assetPath('ui', 'cross', 'brand');
 const LOGIN_TEX = /^Login\.i3i$/i;
 // [x0, y0, x1, y1] of the wordmark in the 1024 x 1024 login texture (login art: wordmark at the bottom of the picture)
 const LOGO_BOX = [262, 620, 836, 704];

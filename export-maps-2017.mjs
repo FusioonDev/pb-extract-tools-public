@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-// Batch export of every playable map of the content clients + maps/index.json. Cross is the base: a map Cross has comes from
-// Cross; in mod mode the mod's client (lib/paths.mjs contentClients) adds only the maps it lacks. A client that is not there adds nothing.
+// Batch export of every playable map of the client + maps/index.json.
 //
-//   node export-maps-2017.mjs [Map ...] [--index-only] [--client <key>] [--jobs N]   (--client: that client's maps only)
+//   node export-maps-2017.mjs [Map ...] [--index-only] [--jobs N]
 //
 // Maps run N at a time (--jobs N, else PB_JOBS, else min(4, cores)): one child process per map (--one <Map>), since
 // each map writes only its own folder. Output is the same for any N.
@@ -23,7 +22,7 @@
 // (String.i3Pack -> Stage_Brazil.txt, IIA2-ciphered UTF-16LE: the key is recovered
 // from the zero high bytes of the ASCII text, see loadStageNames).
 
-import { assetPath, packFile, packSources, packSourceWith } from './lib/paths.mjs';
+import { CLIENT, assetPath, clientPath, packFile } from './lib/paths.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,6 +34,7 @@ import { parsePack } from './i3pack/unpack.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SELF = fileURLToPath(import.meta.url);
 const MAPS = assetPath('maps');
+const PACK_DIR = clientPath('Pack');
 const DEFAULT_JOBS = Math.min(4, os.availableParallelism());
 
 // pack name -> server room map id. M = Matches.xml, S = MapStructure.xml (comment names),
@@ -76,9 +76,9 @@ const STAGE_KEY = { Luxville: 'LuxVille', SafeHouse: 'Safehouse', Shoppingcenter
 // ---- PT-BR stage names ------------------------------------------------------------------
 // PBCross String.i3Pack / Stage_Brazil.txt is plain UTF-16LE (BOM FF FE), not IIA-ciphered.
 function loadStageNames() {
-  const src = packSourceWith('String.i3Pack');
-  if (!src) return {};
-  const d = fs.readFileSync(packFile(src.dir, 'String.i3Pack'));
+  const file = packFile(PACK_DIR, 'String.i3Pack');
+  if (!file) return {};
+  const d = fs.readFileSync(file);
   const f = parsePack(d).nodes.flatMap((n) => n.files || []).find((x) => /^Stage_Brazil\.txt$/i.test(x.name));
   if (!f) return {};
   const names = {};
@@ -90,23 +90,20 @@ function loadStageNames() {
 }
 
 // ---- export ---------------------------------------------------------------------------------
-// every map (pack name as its client spells it) of every source, the first source winning a name both have
+// every map of the client (pack name as the client spells it): a <Map>_Col.i3Pack with its <Map>.i3Pack
 function listMaps() {
   const maps = new Map();
-  for (const { dir } of packSources()) {
-    for (const f of fs.readdirSync(dir)) {
-      const m = f.match(/^(.+)_Col\.i3Pack$/i)?.[1];
-      if (m && !maps.has(m.toLowerCase()) && packFile(dir, `${m}.i3Pack`)) maps.set(m.toLowerCase(), m);
-    }
+  for (const f of fs.readdirSync(PACK_DIR)) {
+    const m = f.match(/^(.+)_Col\.i3Pack$/i)?.[1];
+    if (m && !maps.has(m.toLowerCase()) && packFile(PACK_DIR, `${m}.i3Pack`)) maps.set(m.toLowerCase(), m);
   }
   return [...maps.values()].sort((a, b) => a.localeCompare(b));
 }
-const mapSource = (m) => packSourceWith(`${m}.i3Pack`, `${m}_Col.i3Pack`);
 const dirOf = (m) => m.toLowerCase();
 const COLLISION = path.join(HERE, 'export-collision.mjs');
 
 function exportMap(m) {
-  const dir = dirOf(m), PACK = mapSource(m).dir;
+  const dir = dirOf(m), PACK = PACK_DIR;
   const { summary: s } = exportVisual(m, { packDir: PACK, outRoot: MAPS, dirName: dir, log: () => {} });
   exportVisual(m, { packDir: PACK, outRoot: MAPS, dirName: dir, log: () => {}, sky: true });
   execFileSync(process.execPath, [COLLISION, m, '--pack-dir', PACK, '--out', MAPS, '--name', dir], { stdio: 'pipe' });
@@ -169,12 +166,12 @@ function buildIndex(names) {
     const k = checkDir(dir);
     const idKey = Object.keys(MAP_IDS).find((x) => x.toLowerCase() === pack.toLowerCase());
     const stageKey = STAGE_KEY[pack] || Object.keys(names).find((x) => x.toLowerCase() === pack.toLowerCase()) || pack;
-    const src = mapSource(pack), sceneFile = src && packFile(src.dir, `${pack}_Scene.i3Pack`);
+    const sceneFile = packFile(PACK_DIR, `${pack}_Scene.i3Pack`);
     let gins = null;
     if (sceneFile) { const d = fs.readFileSync(sceneFile), g = d.indexOf('GINS', 0, 'latin1'); if (g >= 0) gins = d.readUInt32LE(g + 4); }
     entries.push({
       id: dir, pack, mapId: idKey ? MAP_IDS[idKey][0] : null, mapIdSource: idKey ? ID_SRC[MAP_IDS[idKey][1]] : null,
-      name: names[stageKey] || pack, nameEn: pack, source: src?.key ?? null,
+      name: names[stageKey] || pack, nameEn: pack, source: path.basename(CLIENT),
       tris: k.tris, collisionTris: k.col?.tris ?? null, bounds: k.bounds,
       respawns: k.respawns, teams: k.teams,
       respawnSource: k.col?.respawnSource ? 'generated' : k.respawns ? `GINS v${gins}` : null,
@@ -189,8 +186,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const args = process.argv.slice(2);
   const flag = (k) => { const i = args.indexOf(k); if (i >= 0) args.splice(i, 1); return i >= 0; };
   const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
-  const ci = args.indexOf('--client'); // read by packSources() from process.argv
-  if (ci >= 0) args.splice(ci, 2);
   const indexOnly = flag('--index-only');
   const oneMap = opt('--one'); // the child of exportPool: this map only, in this process
   if (oneMap) {

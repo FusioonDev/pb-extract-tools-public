@@ -21,7 +21,8 @@
 //   Axis mapping u = CenterX - x*k, v = CenterY - z*k (three.js/i3-world x is mirrored: the image is baked in
 //   asset space, see tools/AXES.md root matrix). Checked against collision: `--check` draws
 //   every up-facing collision triangle + the respawns over the image (scratch PNG) for a visual match.
-import { assetPath, clientPath, extractedPath, rel } from '../lib/paths.mjs';
+import { assetPath, clientPath, rel } from '../lib/paths.mjs';
+import { pef as pefTable } from '../lib/pef.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { parsePack, decodeContent } from '../i3pack/unpack.mjs';
 import { readI3IB, decodeI3IB, encodePNG, readGLB } from '../i3r2/skin-glb.mjs';
 
-const PACK = clientPath('kaybo', 'Pack');
+const PACK = clientPath('Pack');
 const OUT = assetPath('ui', 'hud');
 
 
@@ -79,14 +80,14 @@ fs.mkdirSync(path.join(OUT, 'minimap'), { recursive: true });
 // (region 603,1 .. 812,59), see docs/OBSERVER.md.
 // Hud_br.png = the BR 3.123 Hud.i3i: same layout and UVs as the 2017 sheet, but its mission panel title (515,148)-(680,177) reads
 // "Alerta de Missão" where the 2017 one reads "임무 알림"; only the mission panel uses it (src/game/pbHud/layout.ts MISSION_PANEL).
-const PACK_BR = clientPath('br3123', 'Pack');
+const PACK_BR = clientPath('Pack');
 // kill_message_th01/02/03.png = Portable 2022 (build TH) Locale_Thailand_GUI.i3Pack kill_message_01/_02/_03.i3i (1024x1024 DXT5):
 // _01 same art/2x10 grid as the 2017 kill_message, _02 same grid as kill_message1 with new art, _03 = "ASSIST!" (cell 0,0). Skipped when the Portable client is absent.
-const PACK_TH = clientPath('portable', 'Pack');
+const PACK_TH = clientPath('Pack');
 // kill_message_cross.png = Point Blank Cross (Clients/PBCross) UI_Ingame.i3Pack Gui/Ingame/kill_message.i3i: same 2x10 grid of 512x102 cells and the
 // same cell per banner as 2017 (CChainKills::_SetSpriteKillMessage 0x7b0cf0 of the Cross exe has the 2017 table), new art. Its kill_message1.i3i,
 // kill_mark_HistoryBG.i3i and the MV_Ann_* voices are byte-identical to 2017, so only this sheet is exported. Skipped when the Cross client is absent.
-const PACK_CROSS = clientPath('cross', 'Pack');
+const PACK_CROSS = clientPath('Pack');
 for (const [pack, name, out, dir = 'Gui/Ingame', alphaBoxToo = false, root = PACK] of [
   ...[1, 2, 3].map((n) => ['Locale_Thailand_GUI', `kill_message_0${n}.i3i`, `kill_message_th0${n}.png`, 'Gui/Ingame', false, PACK_TH]),
   ['UI_Ingame', 'kill_message.i3i', 'kill_message_cross.png', 'Gui/Ingame', false, PACK_CROSS],
@@ -101,6 +102,7 @@ for (const [pack, name, out, dir = 'Gui/Ingame', alphaBoxToo = false, root = PAC
   const file = path.join(root, `${pack}.i3Pack`);
   if ((root === PACK_TH || root === PACK_CROSS) && !fs.existsSync(file)) { console.log(`hud ${out}: no ${root === PACK_TH ? 'Portable' : 'Cross'} client, skipped`); continue; }
   const f = unpackTo(file).find((p) => p.name.toLowerCase() === name.toLowerCase());
+  if (!f) { console.log(`hud ${out}: ${pack} has no ${name}, skipped`); continue; }
   const img = decodeI3i(f);
   fs.writeFileSync(path.join(OUT, out), encodePNG(img.rgba, img.w, img.h, true));
   index.textures[out] = { status: 'original', w: img.w, h: img.h, src: `${rel(file)}:${dir}/${name}`, format: img.format };
@@ -133,11 +135,11 @@ for (const [pack, name, out, dir = 'Gui/Ingame', alphaBoxToo = false, root = PAC
     fs.writeFileSync(path.join(OUT, 'kill', `Weapon_Kill${n}.png`), encodePNG(img.rgba, img.w, img.h, true));
     pages[n] = `kill/Weapon_Kill${n}.png`;
   }
-  const pef = JSON.parse(fs.readFileSync(extractedPath('pef2017', 'br', 'Weapon.json'), 'utf8'));
+  const pef = pefTable('Weapon');
   const ord = {};
   const walk = (o) => { for (const v of Object.values(o)) if (v && typeof v === 'object') { if ('_UIShapeIndex' in v && '_ClassType' in v) ord[v._ClassType * 1000 + v._Number] = v._UIShapeIndex; else walk(v); } };
   walk(pef.WeaponList.Weapon);
-  index.killIcons = { status: 'original', src: 'Clients/PBKaybo/GameData/Apps/PB/Pack/UI_WeaponShape.i3Pack:Gui/WeaponShape/Weapon_Kill*.i3i + Weapon.pef _UIShapeIndex',
+  index.killIcons = { status: 'original', src: `${rel(path.join(PACK, 'UI_WeaponShape.i3Pack'))}:Gui/WeaponShape/Weapon_Kill*.i3i + Weapon.pef _UIShapeIndex`,
     cell: { w: 127, h: 39, cols: 8, perPage: 88 }, pages, ord };
   console.log(`kill icons: ${files.length} pages, ${Object.keys(ord).length} weapons`);
 }

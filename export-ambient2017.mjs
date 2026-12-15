@@ -7,7 +7,7 @@
 // i3Sound + i3SoundPlayInfo layers (3D, looped) and is tied to the Box_N triggers that follow it in the RSC; the GINS record
 // of a Box_N gives its centre / scale / quaternion. Evts missing from the RSC (Luxville, Library, Giran...) and layers with
 // volume 0 (FaceRock) are dead. Madness is code, not scene data: its 4 clips are only exported to sfx/ambient/madness.
-import { assetPath, clientPath, baseClient } from './lib/paths.mjs';
+import { assetPath, clientPath } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +16,7 @@ import { readI3R2 } from './i3r2/i3r2.mjs';
 import { readGINS } from './export-props.mjs';
 import { convertWavs } from './wav-to-ogg.mjs';
 
-const PACKS = clientPath(baseClient('cross'), 'Pack');
+const PACKS = clientPath('Pack');
 const MAPS_OUT = assetPath('maps');
 const SFX_OUT = assetPath('sfx', 'ambient');
 const BOX_CLS = 0x4cc77521;
@@ -106,7 +106,7 @@ function sceneEvents(d, log) {
   return out;
 }
 
-const mapIndex = JSON.parse(fs.readFileSync(path.join(MAPS_OUT, 'index.json'), 'utf8')).filter((m) => m.source === 'cross');
+const mapIndex = JSON.parse(fs.readFileSync(path.join(MAPS_OUT, 'index.json'), 'utf8'));
 const wavCache = new Map();
 const copied = new Set();
 function copyClip(dir, clip) {
@@ -160,8 +160,8 @@ function exportMap(pack) {
   return { id: entry.id, emitters: emitters.length, boxes: emitters.reduce((a, e) => a + e.boxes.length, 0) };
 }
 
-// map names are the positional args; `--client <key>` is the base client switch (baseClient)
-const arg = process.argv.slice(2).filter((a, i, all) => !a.startsWith('--') && all[i - 1] !== '--client');
+// map names are the positional args
+const arg = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const packs = arg.length ? arg : fs.readdirSync(PACKS).map((f) => /^(.+)_Scene\.i3Pack$/i.exec(f)?.[1]).filter(Boolean);
 const done = [];
 for (const p of packs) {

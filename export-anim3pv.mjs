@@ -12,7 +12,7 @@
 // there, tools/pef-cross.mjs) links each weapon to its AI, so the upper body plays the weapon's own reload/change/attack clips.
 //
 // Source: Chara/<Name>/<Name>.I3CHR + Chara_<Name>_*.i3AnimPack of every content client (lib/chara-sources.mjs: V3.24 wins a
-// shared AI or clip; --client <key> reads one client). Upper and lower trees come from the same I3CHR, read with readCharAI2017 (the 3.123 reader finds 1 upper tree in Cross, this one 159). No fallback client.
+// shared AI or clip). Upper and lower trees come from the same I3CHR, read with readCharAI2017 (the 3.123 reader finds 1 upper tree in Cross, this one 159). No fallback client.
 //
 // Output (loaded lazily by src/game/charAnimLib.ts):
 //   index.json   { lower: {Stand, Sit}, ai: {<AI>: {driver, stances: {AttackIdle, Zoom}}}, weapons: {<itemId>: <AI>},
@@ -20,7 +20,7 @@
 //   <dir>.glb    one animation-only GLB per clip folder (e.g. AssultRifle_AK47.glb): nodes = skeleton bone names,
 //                clips named by key "<Folder>/<Sub>/<Clip>" (path under Chara/<Name>/3PV/, no extension).
 // Tracks are the same bone-local TRS as model.glb (tools/export-anim.mjs addClips), so the clips bind to its bones.
-import { assetPath, baseClient } from './lib/paths.mjs';
+import { assetPath } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -97,7 +97,7 @@ export function resolve3pv(name = 'SWAT_Male') {
     return cands[0] ?? null;
   };
   const byId = pefById();
-  const catalog = JSON.parse(fs.readFileSync(path.join(ASSETS, baseClient('cross'), 'weapons/weapons.json'), 'utf8')).weapons;
+  const catalog = JSON.parse(fs.readFileSync(path.join(ASSETS, 'cross', 'weapons/weapons.json'), 'utf8')).weapons;
   const weapons = {}, names = {}, fallback = {}, zoomType = {}, unlinked = new Map();
   for (const w of catalog) {
     const p = byId.get(w.id);

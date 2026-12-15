@@ -11,7 +11,7 @@
 //   Effect_High.i3Pack  Effect/H/<name>.i3s       i3 particle effects (I3R2: i3ParticleInfo 'PIV1', i3Particle,
 //                       i3KeyframeTable, i3TextureSequence 'STQ1', i3TimeSequenceInfo)
 //   Effect_Define.i3Pack Effect/Define/Default.i3FxList  INI: [effect] Count (pool) / Decal Y|N / Priority
-//   extracted/pef-cross/br/Weapon.json (PBCross Weapon.pef, joined by ITEMID via lib/cross-weapons.mjs) per-weapon
+//   Weapon.pef (lib/pef.mjs) (PBCross Weapon.pef, joined by ITEMID via lib/cross-weapons.mjs) per-weapon
 //                       Extension1 (Type, ScopeType, SubScopeType, MaxScopeLevel, FovOnZoom/FovOnScope/FovOnScope2),
 //                       Effect._FireEffect, BulletTracer{}, TracerType; globals Tracer*. PBCross has no SubScopeHudInfo
 //                       (the 2017 / 3.123 pef had it): the exe hardcodes it per ScopeType, subScope[] = CROSS_SUB_HUD indexed by the enum.
@@ -24,7 +24,7 @@
 //
 // i3 particle layout: see the notes above parseEffect() (decoded from the i3MathDx / i3SceneDx 2017 DLLs).
 
-import { assetPath, packFile, packSources } from './lib/paths.mjs';
+import { assetPath, clientPath, packFile } from './lib/paths.mjs';
 import { crossWeaponPef, crossWeaponBlocks } from './lib/cross-weapons.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,21 +35,16 @@ import { readI3R2 } from './i3r2/i3r2.mjs';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
-const PACK_DIR = opt('--pack-dir', null); // null: every content client's Pack folder (Cross first)
+const PACK_DIR = opt('--pack-dir', clientPath('Pack'));
 const OUT = opt('--out', assetPath('weapons', 'fx'));
 const WEAPONS = assetPath('cross', 'weapons', 'weapons.json'); // export-weapons.mjs output (Cross pef)
 const MODELS = assetPath('weapons', 'models');
 
 // ---- packs ---------------------------------------------------------------------------------------------------
 /** lowercase path inside the pack -> decrypted bytes; files.names = lowercase path -> path in the pack's own case */
-// the same pack of every content client, merged: Cross keeps its files, V3.24 adds the ones Cross lacks (its new fire effects)
 function loadPack(name) {
-  if (PACK_DIR) return loadPackAt(PACK_DIR, name);
-  const srcs = packSources().map((s) => packFile(s.dir, name)).filter(Boolean);
-  if (!srcs.length) return loadPackAt(packSources()[0].dir, name); // fails with the missing path
-  const out = loadPackAt(path.dirname(srcs[0]), path.basename(srcs[0]));
-  for (const f of srcs.slice(1)) { const m = loadPackAt(path.dirname(f), path.basename(f)); for (const [k, v] of m) if (!out.has(k)) { out.set(k, v); out.names.set(k, m.names.get(k)); } }
-  return out;
+  const f = packFile(PACK_DIR, name);
+  return f ? loadPackAt(PACK_DIR, path.basename(f)) : loadPackAt(PACK_DIR, name); // a missing pack fails with its path
 }
 function loadPackAt(dir, name) {
   const d = fs.readFileSync(path.join(dir, name));
@@ -307,7 +302,7 @@ function glbNodeNames(file) {
 export async function main() {
   const t0 = Date.now();
   const packs = {
-    hud: loadPack('UI_Hud.i3Pack'),
+    hud: packFile(PACK_DIR, 'UI_Hud.i3Pack') ? loadPack('UI_Hud.i3Pack') : new Map(), // only the scope textures (V3.24 has no UI_Hud: listed as missing)
     fxTex: loadPack('Effect.i3Pack'),
     fxHigh: loadPack('Effect_High.i3Pack'),
     fxDef: loadPack('Effect_Define.i3Pack'),

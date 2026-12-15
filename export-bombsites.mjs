@@ -1,36 +1,30 @@
 #!/usr/bin/env node
-// Bomb Mission sites (A / B) of every stage, from the PBCross client's own Stage config (Cross only, no 2017 fallback).
+// Bomb Mission sites (A / B) of every stage, from the client's own Stage config.
 //
 //   node web-poc/tools/export-bombsites.mjs   # -> public/assets/cross/maps/bombsites.json
 //
-// Source: extracted/pef-cross/br/Stage.json (Config "Stage" > <StageName> > BombPosition_A / BombPosition_B / BombFloorOnMiniMap_A/B),
+// Source: Stage.pef (lib/pef.mjs) (Config "Stage" > <StageName> > BombPosition_A / BombPosition_B / BombFloorOnMiniMap_A/B),
 // read by CStageBattle::LoadProperties 0x764080 into the stage (+0xbc / +0xcc positions, +0xc8 / +0xd8 floors), copied to the mission
 // manager by CStageBattle::OnCreate (getBombPosition 0x765fe0).
 // The area test (CGameMissionManager 0x585470, local chara only): d = chara pos - site; in the area when d.d < 4.0 (squared length,
 // 4bba60 has no sqrt => 3D distance < 2 m) AND |d.y| < 0.2. A site at (0,0,0) is "not present" (0x76b570 tests all three components
 // against 0): the stage has no such area. (The reference server's MapStructure.xml has the same positions and its own "EveryWhere" rule.)
 // Each site is checked against the exported collision floor: `floorDy` = site Y - the closest upward-facing floor at its XZ.
-import { assetPath, baseClient, packSources, pefDir, pefDirOf } from './lib/paths.mjs';
+import { assetPath } from './lib/paths.mjs';
+import { pef } from './lib/pef.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const STAGE_CROSS = pefDir('br', 'Stage.json'); // tools/pef/export-cross.mjs
 const MAPS = assetPath('maps');
-const OUT_DIR = assetPath(baseClient('cross'), 'maps');
+const OUT_DIR = assetPath('cross', 'maps');
 // Biolab and OldDock: Cross BombPosition_A is the same point for both (-14.4126, 7.4243, 34.4615), a copied value, so they
 // have no bomb mode (absent from bombsites.json; game.ts initBomb reads only this file, no server fallback) [INFERIDO]
 const NO_BOMB_MODE = ['Biolab', 'OldDock'];
-const stages = JSON.parse(fs.readFileSync(STAGE_CROSS, 'utf8')).Stage;
+const stages = structuredClone(pef('Stage').Stage);
 for (const k of NO_BOMB_MODE) delete stages[k];
 const index = JSON.parse(fs.readFileSync(path.join(MAPS, 'index.json'), 'utf8'));
 
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
-// a map from another client (index.json source) takes its sites from that client's own Stage.pef, once re cross-pef wrote it;
-// its stage names Cross lacks join the list
-const own = new Map(packSources().map(({ key }) => [key, pefDirOf(key, 'br', 'Stage.json')])
-  .filter(([key, f]) => key !== baseClient('cross') && fs.existsSync(f)).map(([key, f]) => [key, JSON.parse(fs.readFileSync(f, 'utf8')).Stage]));
-for (const t of own.values()) for (const [k, v] of Object.entries(t)) if (!Object.keys(stages).some((x) => norm(x) === norm(k))) stages[k] = v;
-const ownStage = (e, stage) => Object.entries(own.get(e.source) ?? {}).find(([k]) => norm(k) === norm(stage))?.[1];
 const byName = new Map();
 // folder id first (a_blowcity has no mapId: the stage "Blowcity" is the folder "blowcity"), then names; entries with a mapId win ties
 for (const pass of [(e) => [e.id], (e) => [e.name, e.nameEn, e.pack?.replace(/\.i3Pack$/i, '')]]) {
@@ -77,12 +71,12 @@ function floorsAt(tris, x, z) {
   return out;
 }
 
-const out = { source: 'extracted/pef-cross/br/Stage.json (Config Stage; PointBlank.exe 2017 CStageBattle::LoadProperties 0x764080 is the RE of the fields)', rule: { dist: 2, dy: 0.2 }, maps: {} };
+const out = { source: 'Stage.pef (Config Stage; PointBlank.exe 2017 CStageBattle::LoadProperties 0x764080 is the RE of the fields)', rule: { dist: 2, dy: 0.2 }, maps: {} };
 const unmatched = [];
 let withBombs = 0;
 for (const [stage, base] of Object.entries(stages)) {
   const e = byName.get(norm(stage));
-  const v = (e && ownStage(e, stage)) ?? base;
+  const v = base;
   const A = v.BombPosition_A, B = v.BombPosition_B;
   if (!A && !B) continue;
   const present = (p) => Array.isArray(p) && !(p[0] === 0 && p[1] === 0 && p[2] === 0);

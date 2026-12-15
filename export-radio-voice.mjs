@@ -11,13 +11,13 @@
 //   node export-radio-voice.mjs
 //
 // Output: out/sfx/radio/<Man|Women>/<MV|WV>_<stem>K<n>.wav (content = the pack's "_E<n>" take).
-import { assetPath, clientPath, baseClient } from './lib/paths.mjs';
+import { assetPath, clientPath } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { convertWavs } from './wav-to-ogg.mjs';
 import { carve, decodeContent, parsePack } from './i3pack/unpack.mjs';
 
-const PACKS = ['Sound_voice_Radio_Man.i3Pack', 'Sound_voice_Radio_Women.i3Pack'].map((f) => clientPath(baseClient('cross'), 'Pack', f));
+const PACKS = ['Sound_voice_Radio_Man.i3Pack', 'Sound_voice_Radio_Women.i3Pack'].map((f) => clientPath('Pack', f));
 const OUT = assetPath('sfx', 'radio');
 
 /** every named file of a pack: { name, buf } (indexed nodes by offset, OLD nodes by carve in name order) */

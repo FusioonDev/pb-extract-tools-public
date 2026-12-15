@@ -23,7 +23,7 @@
 //   lighting.json               render/pbLighting.ts format, from Stage.pef key Stage/Lobby read by _InitLight 0x509370.
 //   Gunshowcaseroom_Ref.dds     the reflect map Create 0x50810d binds to the showroom (lighting.json envRef).
 
-import { assetPath, baseClient, clientPath } from './lib/paths.mjs';
+import { MISSING_INPUT, assetPath, clientPath, fail } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,8 +32,8 @@ import { readI3R2 } from './i3r2/i3r2.mjs';
 import { collectMeshes, meshIndices, readNode, mul } from './i3r2/scene.mjs';
 import { GLB, checkGLB, readI3IB, decodeI3IB, encodePNG, stem } from './i3r2/skin-glb.mjs';
 
-const PACK = clientPath(baseClient('cross'), 'Pack', 'UI_Showroom.i3Pack');
-const OUT = assetPath('ui', baseClient('cross'), 'showroom');
+const PACK = clientPath('Pack', 'UI_Showroom.i3Pack');
+const OUT = assetPath('ui', 'cross', 'showroom');
 
 /** pack file order = alphabetical order of the names the exe / scene reference */
 const NAMES = [
@@ -58,7 +58,7 @@ function packFiles() {
   const node = parsePack(d).nodes.find((n) => n.fileCount);
   // .i3i names pair with their payload by the texture's own source name (carveNamed), the rest by table order
   const files = carveNamed(d, { ...node, files: NAMES.map((name) => ({ name })) });
-  if (files.length !== NAMES.length) throw new Error(`UI_Showroom: ${files.length} files, expected ${NAMES.length}`);
+  if (files.length !== NAMES.length) fail(`UI_Showroom holds ${files.length} files, not the ${NAMES.length} of the Cross layout`, MISSING_INPUT);
   return files.map((f, i) => {
     let buf = d.subarray(f.offset, f.offset + f.size);
     if (f.attr) buf = decodeContent(buf, f.attr) ?? buf;

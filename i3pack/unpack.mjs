@@ -34,12 +34,11 @@
 // over-reads the last file of a node (it swallows trailing bytes and can swallow a nested RIFF —
 // Sound_voice_{Man,Woman}.i3Pack shipped their Zoom_Breath payload at 10-12x its declared size).
 
-import { clientPath, extractedPath, baseClient } from '../lib/paths.mjs';
+import { fail } from '../lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const DEFAULT_PACK_DIR = clientPath(baseClient('br3123'), 'Pack');
 const ENTRY_SIZE = 92;
 
 // i3Engine BitRotateDecrypt: whole buffer as a circular bitstream rotated right by `key` bits.
@@ -125,9 +124,10 @@ export function decodeContent(buf, attr) {
 
 // ---- I3R2 helpers ---------------------------------------------------------
 export function readI3R2Header(d, o = 0) {
-  // "AVIX" = I3R2 with another magic (2022+ Portable/TH client packs): same layout, parses unchanged
-  const magic = d.toString('latin1', o, o + 4);
-  if (magic !== 'I3R2' && magic !== 'AVIX') return null;
+  // newer clients (2022+ Portable/TH, V3.24) store some packs under another magic ("AVIX", "Biah", "Blow", zeros ...) with
+  // the I3R2 layout unchanged: take any magic followed by the I3R2 header's zero word and format 1
+  if (d.length < o + 0x30) return null;
+  if (d.toString('latin1', o, o + 4) !== 'I3R2' && (d.readUInt32LE(o + 4) !== 0 || d.readUInt16LE(o + 8) !== 1)) return null;
   const h = {
     strOff: d.readUInt32LE(o + 0x10), strSize: d.readUInt32LE(o + 0x18),
     count: d.readUInt32LE(o + 0x20), tabOff: d.readUInt32LE(o + 0x24), tabSize: d.readUInt32LE(o + 0x2c),
@@ -397,11 +397,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const ri = args.indexOf('--raw');
   const raw = ri >= 0;
   if (raw) args.splice(ri, 1);
-  const isMapName = args.length === 1 && !/[\\/]/.test(args[0]) && !/\.i3Pack$/i.test(args[0]);
-  const mapName = isMapName ? args[0] : 'NStation';
-  if (out === null) out = extractedPath(mapName);
-  const packs = args.length && !isMapName ? args : fs.readdirSync(DEFAULT_PACK_DIR)
-    .filter(f => new RegExp(`^${mapName}.*\\.i3Pack$`, 'i').test(f)).map(f => path.join(DEFAULT_PACK_DIR, f));
+  if (out === null || !args.length) fail('usage: pbx unpack <pack.i3Pack ...> --out <dir> [--raw]');
+  const packs = args;
   let bad = 0;
   for (const p of packs) {
     try {

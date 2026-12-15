@@ -7,14 +7,14 @@
 //
 // Names come straight off the exe string table (bb6e24.. block, CGameSoundManager::StartAnnounceMessage): only the
 // kill/streak-related clips are kept (round start/end, mission, holiday clips stay out of scope for kill marks).
-import { assetPath, clientPath, baseClient } from './lib/paths.mjs';
+import { assetPath, clientPath } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { convertWavs } from './wav-to-ogg.mjs';
 import { fileURLToPath } from 'node:url';
 import { decodeContent, parsePack } from './i3pack/unpack.mjs';
 
-const PACKS = clientPath(baseClient('cross'), 'Pack');
+const PACKS = clientPath('Pack');
 const OUT = assetPath('sfx', 'announce');
 
 // key = kill-mark id used by src/game/pbHud/killmarks.ts; value = source wav (Sound/voice/Announce/<name>)

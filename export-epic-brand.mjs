@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 // Branding images from the EpicBlackout client (login, loading and app icon).
-//   pbx ui epic-brand
+//   pbx run epic-brand <client> <out>
 // Gui/Loading/FirstLoading.i3i (1024x1024 DXT5, art in the top 1024x768) ->
 //   epic-brand/loading-bg.png    login / loading background (1024x768)
 //   epic-brand/icon.png          136x136 PB flame emblem (favicon / app icon)
 //   epic-brand/logo-loading.png  the project logo, cropped from the top-left corner (opaque, dark bg)
-import { assetPath, clientPath, baseClient } from './lib/paths.mjs';
+import { assetPath, clientPath } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readI3IB, decodeI3IB, encodePNG } from './i3r2/skin-glb.mjs';
 
-const SRC = clientPath(baseClient('blackout'), 'Gui', 'Loading', 'FirstLoading.i3i');
+const SRC = clientPath('Gui', 'Loading', 'FirstLoading.i3i');
 const OUT = assetPath('epic-brand');
 const LOGO = { x: 20, y: 8, w: 215, h: 168 };
 

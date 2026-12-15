@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { OUT, rel, vtexIndex, decodeVTexPlain, encodePNG, writeJSON } from './lib.mjs';
+import { OUT, VERSIONS, rel, vtexIndex, decodeVTexPlain, encodePNG, writeJSON } from './lib.mjs';
 import { loadKayboImage, rootOf } from './vtex-kaybo.mjs';
 import { clientPath } from '../lib/paths.mjs';
 
@@ -69,7 +69,7 @@ async function resolveImage(ver, key, shapePath) {
   let r = null;
   if (ver === 'kaybo' || ver === 'cross') {
     // cross: the Cross UI_Temp virtual texture (same VTV2 format), no fallback to another client
-    const k = loadKayboImage(key, shapePath, ver === 'cross' ? clientPath('cross') : undefined);
+    const k = loadKayboImage(key, shapePath, ver === 'cross' ? clientPath() : undefined);
     if (k) r = { status: 'original', w: k.w, h: k.h, rgba: k.rgba, src: k.src, encrypted: false,
       ...(k.path.toLowerCase() !== String(shapePath).toLowerCase() ? { note: `shape path ${shapePath}, found as ${k.path}` } : {}) };
   }
@@ -170,11 +170,13 @@ export async function buildSheet(ver, sceneName) {
 async function main() {
   const args = process.argv.slice(2);
   const jobs = [];
-  if (!args.length) for (const [v, list] of Object.entries(TARGETS)) for (const s of list) jobs.push([v, s]);
+  // no args: the TARGETS scenes of each version ui-scenes wrote, every scene of a version TARGETS does not list (cross: UI_Temp)
+  const scenesOf = (v) => fs.readdirSync(path.join(OUT, 'scenes', v)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
+  if (!args.length) for (const v of Object.keys(VERSIONS)) if (fs.existsSync(path.join(OUT, 'scenes', v))) for (const s of TARGETS[v] ?? scenesOf(v)) jobs.push([v, s]);
   else {
     const v = args[0], rest = args.slice(1);
     const names = rest.includes('--all')
-      ? fs.readdirSync(path.join(OUT, 'scenes', v)).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5))
+      ? scenesOf(v)
       : rest.length ? rest : TARGETS[v] || [];
     for (const s of names) jobs.push([v, s]);
   }

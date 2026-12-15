@@ -11,7 +11,7 @@
 // clip; the shorter looping layer is repeated to the longer duration. Clips name tracks by bone (= node name).
 // Track values are i3 bone-local TRS (asset space), which is what the joint nodes carry: no conversion needed.
 
-import { clientPath, baseClient } from './lib/paths.mjs';
+import { clientPath } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +20,7 @@ import { readGLB } from './i3r2/skin-glb.mjs';
 import { compose, invert, xformPoint } from './i3r2/skin.mjs';
 import { mul } from './i3r2/scene.mjs';
 
-const GAME = clientPath(baseClient('br3123'));
+const GAME = clientPath();
 
 // [clip name, pack suffix, path regex (lower-cased path, after 'chara/<name>/')]
 const RAW_3PV = [

@@ -29,7 +29,7 @@
 //            group GGG, checked on 5 server names) are aliased only when the server Data references them.
 //            SetGoods (_GoodsId, packages) -> BtImgSet_ItemCash_Set{n} for _UITexType "Set".
 
-import { clientPath, rel, serverPath, baseClient } from '../lib/paths.mjs';
+import { clientPath, rel, serverPath } from '../lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,7 +39,8 @@ import { OUT, vtexIndex, encodePNG, writeJSON } from './lib.mjs';
 import { decodeVTexImage } from './vtex-crypt.mjs';
 
 const ICONS = path.join(OUT, 'icons');
-const SCRIPT_PACK = clientPath(baseClient('br3123'), 'Pack', 'Script.i3Pack');
+const SCRIPT_PACK = clientPath('Pack', 'Script.i3Pack');
+fs.statSync(clientPath('Pack', 'UI_V12_VTexList_Template.i3Pack')); // the V12 icon sheets: a client without them has nothing to export here
 const SERVER_DATA = serverPath('runtime', 'Data');
 const BRAZIL = 1;
 

@@ -17,7 +17,7 @@
 //           -> PhysX 2.8 cooked "NXS\x01MESH" triangle meshes -> world matrix chain -> GLB.
 // Axis convention: see tools/AXES.md.
 
-import { assetPath, clientPath, baseClient } from './lib/paths.mjs';
+import { assetPath, clientPath } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,7 +29,7 @@ const OUT_ROOT = outAt >= 0 ? path.resolve(argv.splice(outAt, 2)[1]) : assetPath
 const optArg = (...keys) => { for (const k of keys) { const i = argv.indexOf(k); if (i >= 0) return argv.splice(i, 2)[1]; } };
 const packDirArg = optArg('--pack-dir', '--root'), nameArg = optArg('--name');
 const arg = argv[0] || 'NStation';
-const PACK_DIR = packDirArg ? path.resolve(packDirArg) : clientPath(baseClient('cross'), 'Pack');
+const PACK_DIR = packDirArg ? path.resolve(packDirArg) : clientPath('Pack');
 const PACK = /\.i3Pack$/i.test(arg) ? path.resolve(arg) : path.join(PACK_DIR, `${arg}_Col.i3Pack`);
 const MAP_NAME = /\.i3Pack$/i.test(arg)
   ? path.basename(arg).replace(/_Col\.i3Pack$/i, '')

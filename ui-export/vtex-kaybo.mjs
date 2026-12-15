@@ -21,12 +21,13 @@
 //   <name>.i3VTexSub: 2048-byte zero header, then tiles in the table's pixel format.
 //   UIRe/Ingame_0 and Loading_0 .i3VTexSub are stale (not listed in the .i3Subset, 2013 files).
 
-import { clientPath, extractedPath, rel, baseClient } from '../lib/paths.mjs';
+import { clientPath, rel } from '../lib/paths.mjs';
+import { pef } from '../lib/pef.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const APPS = clientPath(baseClient('kaybo'));
+export const APPS = clientPath();
 export const ROOTS = { UIRe: 'UIRe/PointBlankRe', UI_Temp: 'UI_Temp/PBRe' };
 const T = 128, GRID = 256;
 const FMT = { 0xa0000604: { name: 'DXT5', bytes: T * T }, 0x20000406: { name: 'BGRA8', bytes: T * T * 4 } };
@@ -157,7 +158,7 @@ export function loadKayboImage(key, shapePath, apps = APPS) {
 // (weapon_select0..12; the 13th has 69 shapes, max _UIShapeIndex 1115 = set 13 shape 59).
 // The 2017 weapons carry no ITEMID: itemId = (_UsageType + 1) * 100000 + _ClassType * 1000 + _Number
 // (equals the 3.123 ITEMID for 1442 of the 1518 weapon names both clients share; the rest were renumbered).
-// Config: extracted/pef2017/br/Weapon.json (tools/pef/extract-config.mjs, nation slot 1).
+// Config: Weapon.pef (lib/pef.mjs) (tools/pef/extract-config.mjs, nation slot 1).
 export const ICON_STRIDE = 88, ICON_SETS = 13;
 
 export function weaponIconJobs(weaponJson) {
@@ -197,8 +198,7 @@ export function cropImage(img, u, v, w, h) {
 async function exportIcons({ dry = false, check = false } = {}) {
   const { OUT, encodePNG, decodePNG, writeJSON } = await import('./lib.mjs');
   const T = JSON.parse(fs.readFileSync(path.join(OUT, 'templates', 'kaybo.json'), 'utf8')).templates;
-  const cfg = extractedPath('pef2017', 'br', 'Weapon.json');
-  const jobs = weaponIconJobs(JSON.parse(fs.readFileSync(cfg, 'utf8')));
+  const jobs = weaponIconJobs(pef('Weapon'));
   const imgCache = new Map();
   const image = (s) => { const k = s.path.toLowerCase(); if (!imgCache.has(k)) imgCache.set(k, loadKayboImage(s.img, s.path)); return imgCache.get(k); };
   if (check) {

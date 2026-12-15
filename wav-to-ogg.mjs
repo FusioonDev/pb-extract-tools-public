@@ -1,12 +1,12 @@
 // Writes an Ogg Vorbis twin (x.ogg) next to every out/**/x.wav (the wavs stay: src/audioUrl.ts falls back to them).
-// Usage: node tools/wav-to-ogg.mjs [dir=out] [--force]    (npm run assets:ogg also verifies the loops)
+// Usage: node wav-to-ogg.mjs [dir=out] [--force]
 // Every exporter that writes wavs calls convertWavs(dir) at its end, so there is nothing to run by hand.
 // The command line runs the encodes PB_JOBS at a time (default min(4, cores)); the exporters' convertWavs stays serial (sync).
 // ffmpeg: FFMPEG env > the ffmpeg-static devDependency > PATH. Needs >= 6 with libvorbis (the 2018 build padded the last Vorbis block:
 // +295..630 samples, a gap at ambient loop seams; 6.x writes the exact final granule); older builds are refused.
 // Idempotent: skips a wav whose twin is newer.
 // -q:a 5 keeps the source rate/channels (~160 kbps stereo, ~90 mono). Vorbis has no encoder delay / pre-skip, so the decoded clip
-// has the wav's exact length and onset (tools/verify-ogg.mjs checks it). A few exported "wav"s are really Ogg already: copied as is.
+// has the wav's exact length and onset. A few exported "wav"s are really Ogg already: copied as is.
 import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -67,21 +67,8 @@ export function* wavs(dir) {
 function plan(dir, force) {
   const todo = [];
   let copied = 0, skipped = 0;
-  const { PB_ASSETS: root, PB_BASE_ASSETS: base } = process.env;
-  // a mod run (another folder than the base): a wav equal to the base's takes the base's ogg, since a fresh encode differs from
-  // it only in the Ogg stream's random serial number, and would replace an identical sound
-  const mod = root && base && path.resolve(root) !== path.resolve(base);
-  const same = (a, b) => fs.statSync(a, { throwIfNoEntry: false })?.size === fs.statSync(b, { throwIfNoEntry: false })?.size
-    && fs.existsSync(a) && fs.readFileSync(a).equals(fs.readFileSync(b));
   for (const wav of wavs(path.resolve(dir))) {
     const ogg = wav.replace(/\.wav$/i, ".ogg");
-    const rel = mod ? path.relative(root, wav) : "..";
-    const bw = path.join(base ?? "", rel), bo = bw.replace(/\.wav$/i, ".ogg");
-    if (!rel.startsWith("..") && fs.existsSync(bo)) {
-      // the ogg is already the base's copy (oggs are small; the wav compare only runs when it is not)
-      if (same(ogg, bo) && fs.statSync(ogg).mtimeMs >= fs.statSync(wav).mtimeMs) { skipped++; continue; }
-      if (same(bw, wav)) { fs.copyFileSync(bo, ogg); copied++; continue; }
-    }
     if (!force && fs.existsSync(ogg) && fs.statSync(ogg).mtimeMs >= fs.statSync(wav).mtimeMs) { skipped++; continue; }
     const head = Buffer.alloc(4);
     const fd = fs.openSync(wav, "r"); fs.readSync(fd, head, 0, 4, 0); fs.closeSync(fd);
@@ -92,7 +79,7 @@ function plan(dir, force) {
 }
 
 function report({ done, copied, skipped, before, after }) {
-  console.log(`ogg twins: ${done} encoded (${(before / 1048576).toFixed(1)} -> ${(after / 1048576).toFixed(1)} MB), ${copied} copied (already Ogg, or the base's), ${skipped} up to date`);
+  console.log(`ogg twins: ${done} encoded (${(before / 1048576).toFixed(1)} -> ${(after / 1048576).toFixed(1)} MB), ${copied} copied (already Ogg), ${skipped} up to date`);
 }
 
 /** Writes x.ogg next to every x.wav under dir (idempotent). Serial: exporters call it and do not await. */

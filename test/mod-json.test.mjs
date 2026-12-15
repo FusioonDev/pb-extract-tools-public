@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { idKey, merge, prune, pruneTree } from '../lib/mod-json.mjs';
+import { idKey, merge, prune, pruneDir } from '../lib/mod-json.mjs';
 
 const MERGE = [
   ['objects key by key', { a: 1, b: { c: 2 } }, { b: { d: 3 }, e: 4 }, { a: 1, b: { c: 2, d: 3 }, e: 4 }],
@@ -65,35 +65,53 @@ test("prune: a key or entry the export lacks stays the base's (a mod never delet
   assert.deepEqual(merge(base, p), { chars: [{ id: 'x', hp: 1 }, { id: 'y' }], a: 3, b: 2 });
 });
 
-test('pruneTree: new and different files are written, equal ones left out, JSON cut, stale ones removed, input untouched', () => {
+test('pruneDir: equal files go, different and new ones stay, JSON cut, emptied folders go', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'modjson-'));
   const put = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof v === 'string' ? v : JSON.stringify(v)); };
-  const base = path.join(tmp, 'base'), full = path.join(tmp, 'full'), out = path.join(tmp, 'out');
+  const base = path.join(tmp, 'base'), out = path.join(tmp, 'out');
   put(path.join(base, 'maps/a/visual.glb'), 'A');
-  put(path.join(full, 'maps/a/visual.glb'), 'A');
-  put(path.join(full, 'maps/b/visual.glb'), 'B');
+  put(path.join(out, 'maps/a/visual.glb'), 'A');
+  put(path.join(out, 'maps/b/visual.glb'), 'B');
   put(path.join(base, 'chars/m/anim.glb'), 'old');
-  put(path.join(full, 'chars/m/anim.glb'), 'new');
+  put(path.join(out, 'chars/m/anim.glb'), 'new');
   put(path.join(base, 'x/inside.txt'), 'a folder where the mod has a file');
-  put(path.join(full, 'x'), 'file');
+  put(path.join(out, 'x'), 'file');
   put(path.join(base, 'maps/index.json'), [{ id: 'a' }]);
-  put(path.join(full, 'maps/index.json'), [{ id: 'a' }, { id: 'b' }]);
+  put(path.join(out, 'maps/index.json'), [{ id: 'a' }, { id: 'b' }]);
   put(path.join(base, 'maps/a/spawn.json'), { red: [1, 0] });
-  put(path.join(full, 'maps/a/spawn.json'), { red: [1, 2] });
-  put(path.join(out, 'mine/skin.png'), 'a file a person added');
-  const manifest = path.join(tmp, 'written.json');
-  assert.deepEqual(pruneTree(full, base, out, manifest), { added: 2, replaced: 1, json: 2, same: 1, stale: 0, lists: [`${path.join('maps', 'a', 'spawn.json')} (1)`] });
+  put(path.join(out, 'maps/a/spawn.json'), { red: [1, 2] });
+  put(path.join(base, 'same/s.json'), { a: 1 });
+  put(path.join(out, 'same/s.json'), { a: 1 });
+  assert.deepEqual(pruneDir(out, base), { kept: 3, json: 2, same: 2, lists: [`${path.join('maps', 'a', 'spawn.json')} (1)`] });
   assert.ok(!fs.existsSync(path.join(out, 'maps/a/visual.glb')));
+  assert.ok(!fs.existsSync(path.join(out, 'same')));
   assert.equal(fs.readFileSync(path.join(out, 'chars/m/anim.glb'), 'utf8'), 'new');
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, 'maps/index.json'), 'utf8')), [{ id: 'b' }]);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, 'maps/a/spawn.json'), 'utf8')), { red: { $replace: [1, 2] } });
-  assert.equal(fs.readFileSync(path.join(full, 'maps/a/visual.glb'), 'utf8'), 'A');
-  // a rerun: what the export no longer has goes, with its emptied folder; the person's file stays; an unchanged file is not copied again
-  const copied = fs.statSync(path.join(out, 'chars/m/anim.glb')).mtimeMs;
-  fs.rmSync(path.join(full, 'maps/b'), { recursive: true });
-  assert.equal(pruneTree(full, base, out, manifest).stale, 1);
-  assert.ok(!fs.existsSync(path.join(out, 'maps/b')));
-  assert.equal(fs.readFileSync(path.join(out, 'mine/skin.png'), 'utf8'), 'a file a person added');
-  assert.equal(fs.statSync(path.join(out, 'chars/m/anim.glb')).mtimeMs, copied);
+  fs.rmSync(tmp, { recursive: true });
+});
+
+test('pruneDir: a GLB equal but for provenance goes; an .ogg goes when its .wav equals the base\'s', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'modjson-'));
+  const put = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, v); };
+  const glb = (extras, bin = 'BIN!') => {
+    let j = Buffer.from(JSON.stringify({ asset: { version: '2.0' }, extras }));
+    j = Buffer.concat([j, Buffer.alloc((4 - (j.length % 4)) % 4, 0x20)]);
+    const h = Buffer.alloc(20);
+    h.write('glTF', 0, 'latin1'); h.writeUInt32LE(2, 4); h.writeUInt32LE(20 + j.length + bin.length, 8); h.writeUInt32LE(j.length, 12); h.write('JSON', 16, 'latin1');
+    return Buffer.concat([h, j, Buffer.from(bin)]);
+  };
+  const base = path.join(tmp, 'base'), out = path.join(tmp, 'out');
+  put(path.join(base, 'm/a.glb'), glb({ source: 'PBCross/Pack/A.i3Pack', muzzle: 'FX' }));
+  put(path.join(out, 'm/a.glb'), glb({ source: 'PB V3.24/Pack/A.i3Pack', muzzle: 'FX' }));
+  put(path.join(base, 'm/b.glb'), glb({ source: 'PBCross/Pack/B.i3Pack' }));
+  put(path.join(out, 'm/b.glb'), glb({ source: 'PB V3.24/Pack/B.i3Pack' }, 'BIN?'));
+  put(path.join(base, 's/x.wav'), 'RIFF same'); put(path.join(out, 's/x.wav'), 'RIFF same');
+  put(path.join(base, 's/x.ogg'), 'OggS serial 1'); put(path.join(out, 's/x.ogg'), 'OggS serial 2');
+  put(path.join(base, 's/y.wav'), 'RIFF old'); put(path.join(out, 's/y.wav'), 'RIFF new');
+  put(path.join(base, 's/y.ogg'), 'OggS serial 1'); put(path.join(out, 's/y.ogg'), 'OggS serial 2');
+  assert.deepEqual(pruneDir(out, base), { kept: 3, json: 0, same: 3, lists: [] });
+  assert.ok(!fs.existsSync(path.join(out, 'm/a.glb')) && !fs.existsSync(path.join(out, 's/x.ogg')) && !fs.existsSync(path.join(out, 's/x.wav')));
+  assert.ok(fs.existsSync(path.join(out, 'm/b.glb')) && fs.existsSync(path.join(out, 's/y.ogg')) && fs.existsSync(path.join(out, 's/y.wav')));
   fs.rmSync(tmp, { recursive: true });
 });

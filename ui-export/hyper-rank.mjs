@@ -10,14 +10,14 @@
 // rank.json = { template, sheet } in the pb-ui-scene / pb-ui-sheet shapes `buildSkin` takes; the sheet is the whole
 // texture (frame key "level_icon:u,v,w,h" -> same rectangle), no repacking.
 
-import { clientPath, baseClient } from '../lib/paths.mjs';
+import { clientPath } from '../lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { OUT, encodePNG, parseTemplateObjects, resolveTemplate, writeJSON } from './lib.mjs';
 import { parsePack, decodeContent } from '../i3pack/unpack.mjs';
 import { decodeVTexImage } from './vtex-crypt.mjs';
 
-const HYPER = clientPath(baseClient('hyper'));
+const HYPER = clientPath();
 const pack = path.join(HYPER, 'Pack', 'UI_V11_VTexList_Template.i3Pack');
 const d = fs.readFileSync(pack);
 let tpl = null;

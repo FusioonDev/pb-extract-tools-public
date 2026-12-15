@@ -14,14 +14,14 @@
 //   - Team win: Sound_voice_Announce.i3Pack (MV_Ann_BlueTeam_Win/RedTeam_Win)
 //   - UI: Sound_Interface.i3Pack + Sound_UI.i3Pack (UI_Button_Click_*, UI_Mouse_Over, UI_PopUp_*, UI_MOUSE_CLICK, ...)
 //   - Lobby BGM: Sound_UI.i3Pack (PB_BGM_NO*.ogg)
-import { assetPath, clientPath, baseClient } from './lib/paths.mjs';
+import { assetPath, clientPath } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { convertWavs } from './wav-to-ogg.mjs';
 import { fileURLToPath } from 'node:url';
 import { carve, decodeContent, parsePack } from './i3pack/unpack.mjs';
 
-const PACKS = clientPath(baseClient('cross'), 'Pack');
+const PACKS = clientPath('Pack');
 const OUT = assetPath('sfx', 'char');
 
 // pack -> regex of file names to keep (null = every file)

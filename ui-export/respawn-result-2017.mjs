@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Respawn_Result.gui of the 2017 client (Clients/PBKaybo/GameData/Apps/PB/Pack/UI_Project_HUD.i3Pack) -> the i3Gui tree
-// + the atlases it binds, for src/game/pbHud. Same node format as tools/export-classic-ui.mjs (--client cross).
+// + the atlases it binds, for src/game/pbHud. Same node format as export-classic-ui.mjs (--cross).
 //
 //   node ui-export/respawn-result-2017.mjs
 //
@@ -13,7 +13,7 @@
 //   atlas/<name>.png      RGBA atlases of the textures the .gui references (Gui/Ingame/RESULT.I3I -> "ingame_result").
 //
 // Texts are not in the file: the exe assigns them per control at run time (see docs/I3GUI.md).
-import { assetPath, clientPath, baseClient } from '../lib/paths.mjs';
+import { assetPath, clientPath, rel } from '../lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +21,7 @@ import { readGuiSets } from '../i3gui/i3gui.mjs';
 import { parsePack, carveNamed, decodeContent } from '../i3pack/unpack.mjs';
 import { readI3IB, decodeI3IB, encodePNG } from '../i3r2/skin-glb.mjs';
 
-const PACKS = clientPath(baseClient('kaybo'), 'Pack');
+const PACKS = clientPath('Pack');
 const OUT = assetPath('ui', 'hud', 'respawn');
 const PACK = 'UI_Project_HUD.i3Pack';
 const GUI = 'Respawn_Result.gui';
@@ -82,5 +82,5 @@ for (const name of Object.keys(atlas)) {
   fs.writeFileSync(path.join(OUT, atlas[name]), encodePNG(Buffer.from(decodeI3IB(buf, t)), t.w, t.h, true));
   console.log('atlas', name, t.w, t.h);
 }
-fs.writeFileSync(path.join(OUT, 'respawn_result.json'), JSON.stringify({ format: 'pb-classic-gui/1', source: `PBKaybo Pack/${PACK} ${GUI}`, atlas, root }));
+fs.writeFileSync(path.join(OUT, 'respawn_result.json'), JSON.stringify({ format: 'pb-classic-gui/1', source: `${rel(path.join(PACKS, PACK))} ${GUI}`, atlas, root }));
 console.log('respawn_result.json', gui.nodes.size, 'controls', missing.size ? `missing: ${[...missing].join(', ')}` : 'no missing textures');

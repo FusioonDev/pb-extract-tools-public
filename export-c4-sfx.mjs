@@ -12,7 +12,7 @@
 //   c0  4.9 s, clipping, irregular onsets     -> Take     (state 8, the install / defuse hold)
 //   c1 / c4 single beeps, c2 2 beeps, c3 3 beeps (0.5 s period), c5 9 accelerating beeps -> Count_A..E (order [INFERIDO])
 //   c7  6.8 s, loud                           -> unassigned (second explosion variant?)
-import { assetPath, clientPath, baseClient } from './lib/paths.mjs';
+import { assetPath, clientPath } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { convertWavs } from './wav-to-ogg.mjs';
@@ -21,7 +21,7 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const PACK = clientPath(baseClient('cross'), 'Pack', 'Sound_Weapon_C4.i3Pack');
+const PACK = clientPath('Pack', 'Sound_Weapon_C4.i3Pack');
 const OUT = assetPath('sfx', 'c4');
 
 // unpack.mjs carves the nameless files (000.wav ...) into a temp dir

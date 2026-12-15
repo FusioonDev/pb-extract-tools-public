@@ -1,7 +1,7 @@
 // PBCross weapon.pef joined per ITEMID, for the anim exporters and tools/audit-weapons-cross.mjs.
 //
-// The ITEMID of each block comes from cross/weapons/weapons.json (lib/cross-weapons.mjs); extracted/pef-cross/br/Weapon.json
-// holds the values; a weapon only V3.24 has comes from extracted/pef-v324/br/Weapon.json (pb.src pef-v324:). The 2017 / 3.123
+// The ITEMID of each block comes from cross/weapons/weapons.json (lib/cross-weapons.mjs); Weapon.pef (lib/pef.mjs)
+// holds the values; a weapon only V3.24 has comes from Weapon.pef (lib/pef.mjs) (pb.src pef-v324:). The 2017 / 3.123
 // pefs are not read any more.
 import { contentWeapons, crossWeaponBlocks } from './lib/cross-weapons.mjs';
 

@@ -16,7 +16,7 @@
 //     (64 KB, row-major tiles, rows inside a tile). flag=1 = IIA2 per tile (W3, tools/ui-export/vtex-crypt.mjs).
 //     Files of 128 bytes are locale placeholders (header only).
 
-import { assetPath, baseClient, clientPath, rel } from '../lib/paths.mjs';
+import { assetPath, clientPath, rel } from '../lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -27,11 +27,10 @@ import { parsePack, decodeContent } from '../i3pack/unpack.mjs';
 export const OUT = assetPath('ui');
 export { rel };
 
-const P123 = clientPath('br3123');
-const KAYBO = clientPath('kaybo');
-const CROSS = clientPath(baseClient('cross'));
+const P123 = clientPath(), KAYBO = P123, CROSS = P123; // the UI formats a client can hold, named by the client they come from
 
-// Where each UI version lives. vtex: lookup order (locale first, then _Common).
+// Where each UI version lives in the client. vtex: lookup order (locale first, then _Common). A version whose scene and
+// template sources the client lacks is left out (below).
 export const VERSIONS = {
   v12: {
     label: 'PointBlank 3.123 UI_V12',
@@ -61,6 +60,10 @@ export const VERSIONS = {
     vtex: [],
   },
 };
+
+// the file that marks each version: a client without it has none (Cross keeps UI_Temp but no UI_Re2, so no kaybo scenes)
+const MARK = { v12: VERSIONS.v12.scenePacks[0], v11: VERSIONS.v11.templatePacks[0], kaybo: VERSIONS.kaybo.scenePacks[0], cross: VERSIONS.cross.templateLibs[0] };
+for (const k of Object.keys(VERSIONS)) if (!fs.existsSync(MARK[k])) delete VERSIONS[k];
 
 // ---- pack / file iteration -------------------------------------------------
 // Yields {path, name, buf} for every file of the packs (real names from the PFN index) and loose dirs.

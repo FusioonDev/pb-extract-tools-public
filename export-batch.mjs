@@ -18,38 +18,37 @@
 //   other entries carry clipsFrom: '<id>' (three.js: play that GLB's AnimationClips on this model's mixer).
 //   --embed-clips embeds the family clips into every character instead (~1.5 MB each).
 // Weapons -> public/assets/weapons/models/<id>.glb (+ tex/<id>/), weapons/models/index.json
-//   itemId: extracted/pef-cross/br/Weapon.json (PBCross Weapon.pef): (_UsageType + 1) S, _ClassType CC, _Number NNN
+//   itemId: Weapon.pef (lib/pef.mjs) (PBCross Weapon.pef): (_UsageType + 1) S, _ClassType CC, _Number NNN
 //   (same layout as ItemStatistics.xml ids; inServer = present in ItemStatistics.xml); family = LinkedToCharaAI
 //   (the character animation set the weapon uses, slugged: ak47_elite, aug_a3, m4a1 ...), used to inherit 1PV/3PV
 //   animations. Items whose _ResName_I3S is a texture-only pack are skins: listed in items[] of the base model and,
 //   with --skins, exported as <skin id>.glb = base geometry + the skin maps (texture_change_Weapon.json mapping).
 
-import { assetPath, baseClient, clientPath, packSources, pefDir, pefDirOf, rel, oldServerPathOpt, reportPath, serverPathOpt } from './lib/paths.mjs';
+import { CLIENT, FALLBACK, assetPath, clientPath, oldServerPathOpt, serverPathOpt } from './lib/paths.mjs';
+import { pef, pefTables } from './lib/pef.mjs';
 import { contentWeapons } from './lib/cross-weapons.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { scanI3R2 } from './i3r2/i3r2.mjs';
 import { readBody, readSkeleton, collectBodyMeshes, plainIndices } from './i3r2/skin.mjs';
 import { readI3IB, normPath, stem } from './i3r2/skin-glb.mjs';
 import { parsePack, decodeContent } from './i3pack/unpack.mjs';
 import os from 'node:os';
 import { Worker, isMainThread, parentPort, threadId, workerData } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
-import { exportChara, exportWeapon, packTextures } from './export-model.mjs';
+import { bodyScene, exportChara, exportWeapon, packTextures } from './export-model.mjs';
 
-const OUT = process.env.PB_OUT_ROOT || assetPath(); // PB_OUT_ROOT: tools/export-model-dds.mjs
-// the base client (cross; --client <key> narrows the run to that one): a missing base Pack folder stops the run in main.
-// CLIENTS = the content clients found (lib/paths.mjs packSources), base first: a pack is taken from the first that has it plain
-const KEY = baseClient('cross');
-const CROSS = { key: KEY, version: KEY === 'cross' ? 'Cross' : KEY, root: clientPath(KEY) };
-const CLIENTS = [{ ...CROSS, pack: path.join(CROSS.root, 'Pack'), chara: path.join(CROSS.root, 'Chara') },
-  ...packSources().filter((s) => s.key !== KEY).map(({ key, dir }) => ({ key, version: key, root: clientPath(key), pack: dir, chara: clientPath(key, 'Chara') }))];
+const OUT = assetPath();
+// the client (key = its folder name, in the index entries' `client`): a missing Pack folder stops the run in main.
+// CLIENTS: the client, then the --fallback base client of a mod run, in the order the pack lookups below walk
+const KEY = CLIENT && path.basename(CLIENT);
+const CROSS = { key: KEY, version: KEY, root: clientPath() };
+const CLIENTS = [{ ...CROSS, pack: clientPath('Pack'), chara: clientPath('Chara') },
+  ...(FALLBACK ? [{ key: path.basename(FALLBACK), version: path.basename(FALLBACK), root: FALLBACK, pack: path.join(FALLBACK, 'Pack'), chara: path.join(FALLBACK, 'Chara') }] : [])];
 // server/ only keeps runtime data; the C# sources + binary/Debug live in old/ (the .NET server no longer runs)
 // Server data (itemId, hp: <server>/server/runtime; charaResId: <server>/old) is optional: read when --server is given, else left empty.
 const SERVER = oldServerPathOpt() ?? '(none)';
 const readOpt = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
-const PEF = pefDir('br');
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 const sharedPrefix = (a, b) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return i; };
 const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -60,8 +59,8 @@ function inspect(file, { lodSel = 'all' } = {}) {
   if (!fs.existsSync(file)) return { ok: false, reason: 'absent' };
   let d;
   try { d = fs.readFileSync(file); } catch (e) { return { ok: false, reason: e.code }; }
-  const sc = scanI3R2(d).find((b) => b.objects.some((o) => o.cls === 'i3Body'));
-  if (!sc) return { ok: false, reason: 'no i3Body (stub / texture-only pack)' };
+  let sc;
+  try { sc = bodyScene(d, path.basename(file, path.extname(file))); } catch { return { ok: false, reason: 'no i3Body (stub / texture-only pack)' }; }
   try {
     const body = readBody(d, sc, sc.objects.find((o) => o.cls === 'i3Body'));
     const lods = lodSel === 'first' ? body.lods.slice(0, 1) : body.lods;
@@ -85,7 +84,9 @@ function pickClient(fileName, opts) {
   for (const c of CLIENTS) {
     const info = inspect(path.join(c.pack, fileName), opts);
     tried[c.key] = info.reason;
-    if (info.ok) return { client: c, info, tried };
+    if (!info.ok) continue;
+    if (c !== CLIENTS[0]) console.log(`warning: ${fileName} taken from the fallback client ${c.key} (${KEY}: ${tried[KEY]})`);
+    return { client: c, info, tried };
   }
   return { client: null, tried };
 }
@@ -100,14 +101,11 @@ function charaTables() {
   for (const m of cs.matchAll(/^\s*(\w+)\s*=\s*(\d+)/gm)) res.set(norm(m[1].replace(/Famele/, 'Female').replace(/NBGril/, 'NBgirl')), { charaResId: +m[2], resName: m[1] });
   return { health, res };
 }
-// a character the server's CharaHealth.xml does not list: its own client's Character.pef ITEMID / HP (re cross-pef --client <key>)
-const pefCharas = new Map();
-function pefChara(key, name) {
-  if (!pefCharas.has(key)) {
-    const f = pefDirOf(key, 'br', 'Character.json');
-    pefCharas.set(key, new Map(fs.existsSync(f) ? Object.entries(JSON.parse(fs.readFileSync(f, 'utf8')).Character ?? {}).filter(([, v]) => v?.ITEMID).map(([k, v]) => [norm(k), { itemId: v.ITEMID, hp: v.HP ?? null, itemName: k }]) : []));
-  }
-  return pefCharas.get(key).get(norm(name));
+// a character the server's CharaHealth.xml does not list: the client's Character.pef ITEMID / HP (V3.24 has them; Cross has none)
+let pefCharas = null;
+function pefChara(name) {
+  pefCharas ??= new Map(Object.entries(pef('Character').Character ?? {}).filter(([, v]) => v?.ITEMID).map(([k, v]) => [norm(k), { itemId: v.ITEMID, hp: v.HP ?? null, itemName: k }]));
+  return pefCharas.get(norm(name));
 }
 // pack name -> CharaHealth item names (first = primary). Unlisted packs are matched by their own name.
 const CHARA_ITEMS = {
@@ -139,8 +137,8 @@ const NOT_PLAYABLE = /^Chara(_Clan.*|_Equip|_NPC|_Dino.*|_Domi.*)?$/;
 // animation families: the model that embeds the clips + the 3.123 anim folder
 const FAMILIES = {
   // [INFERIDO] SWAT_* is the Cross family: another client without these folders fails here with the one-line missing message
-  male: { id: 'swat_male', name: 'SWAT_Male', animDir: clientPath(KEY, 'Chara', 'SWAT_Male') },
-  female: { id: 'swat_female', name: 'SWAT_Female', animDir: clientPath(KEY, 'Chara', 'SWAT_Female') },
+  male: { id: 'swat_male', name: 'SWAT_Male', animDir: clientPath('Chara', 'SWAT_Male') },
+  female: { id: 'swat_female', name: 'SWAT_Female', animDir: clientPath('Chara', 'SWAT_Female') },
 };
 
 function familyOf(bones, refs) {
@@ -184,7 +182,7 @@ async function exportChars({ only, maxTex, embedClips, dry, log }) {
     const id = slug(p.name);
     const itemNames = CHARA_ITEMS[p.name] || [p.name];
     let items = itemNames.map((n) => health.get(norm(n))).filter(Boolean);
-    if (!items.length) items = itemNames.map((n) => pefChara(p.client.key, n)).filter(Boolean);
+    if (!items.length) items = itemNames.map((n) => pefChara(n)).filter(Boolean);
     if (!items.length && MADE_ITEMS[p.name]) items = [MADE_ITEMS[p.name]];
     const r = res.get(norm(CHARA_RES[p.name] || p.name));
     const itemId = items[0]?.itemId ?? null;
@@ -219,7 +217,7 @@ const KIND = { 1: 'knife', 2: 'pistol', 3: 'rifle', 4: 'smg', 5: 'sniper', 6: 's
 const LEGACY_IDS = { 'Weapon_AK-47_PBIC2013': 'ak47_pbic2013', Weapon_SPAS_15_PBSC2013_NonLogo: 'spas15_pbsc2013', 'Weapon_AK-47_SOPMOD_R': 'ak47_sopmod_r', Weapon_870MCS_SL: '870mcs_sl' };
 
 function weaponTables() {
-  const W = JSON.parse(fs.readFileSync(path.join(PEF, 'Weapon.json'), 'utf8'));
+  const W = pef('Weapon');
   const list = [];
   const walk = (o, p) => {
     if (!o || typeof o !== 'object') return;
@@ -240,18 +238,18 @@ function weaponTables() {
     const w = it.w, itemId = it.itemId, C = itemId >= 1_000_000 ? Math.floor(itemId / 1000) % 1000 : Math.floor(itemId / 1000) % 100;
     items.push({ itemId, key: it.key, res: w._ResName, skin: w._ResName_I3S || w._ResName_i3S || null, classType: C, family: w.LinkedToCharaAI || null, inServer: stats.has(itemId), serverName: stats.get(itemId) || null });
   }
-  let tc = {};
-  try { tc = JSON.parse(fs.readFileSync(path.join(PEF, 'texture_change_Weapon.json'), 'utf8'))['i3s reference']?.Weapon || {}; } catch { /* no skins */ }
+  const tc = pefTables().get('texture_change_Weapon')?.['i3s reference']?.Weapon || {}; // a client without it: no skins
   // Champion Claymore (3.123 ITEMID 407113 + its texture-only skin pack) is not in PBCross: no entry, nothing to export.
   return { items, stats, tc };
 }
 
 // stem -> [pack files] over every Weapon_* pack of the three clients (attachment maps such as dotsight / silencer /
-// psg-1 live in other packs). Cached in the OS temp dir, keyed by the pack count.
+// psg-1 live in other packs). Cached in the OS temp dir.
 function weaponTextureIndex(log) {
   const files = CLIENTS.flatMap((c) => (fs.existsSync(c.pack) ? fs.readdirSync(c.pack) : []).filter((f) => /^Weapon_.*.i3Pack$/i.test(f)).map((f) => path.join(c.pack, f)));
-  // the index stores absolute pack paths: key the cache on the repo root too (after the repo moved, a stale cache pointed at the old root)
-  const cache = path.join(os.tmpdir(), `pb-weapon-tex-index-${files.length}-${createHash('md5').update(OUT).digest('hex').slice(0, 8)}.json`);
+  // the index stores absolute pack paths: key the cache on them (a moved client gets a new index), and on size + mtime (a repaired pack)
+  const stamp = files.map((f) => { const { size, mtimeMs } = fs.statSync(f); return `${f} ${size} ${mtimeMs}`; }).join('\n');
+  const cache = path.join(os.tmpdir(), `pb-weapon-tex-index-${createHash('md5').update(stamp).digest('hex').slice(0, 12)}.json`);
   try { return new Map(Object.entries(JSON.parse(fs.readFileSync(cache, 'utf8')))); } catch { /* build */ }
   log(`indexing textures of ${files.length} weapon packs ...`);
   const idx = {};
@@ -366,7 +364,7 @@ async function exportWeapons({ only, maxTex, skins, dry, log }) {
   const targets = [...names].filter((n) => !only || only.test(n) || only.test('Weapon_' + n)).sort();
   targets.forEach((n, seq) => {
     const b = body(n);
-    if (!b.client) { if (!/no i3Body/.test(b.tried.cross || '') || Object.values(b.tried).some((r) => /keyed|parse/.test(r))) slot[seq] = { skip: { pack: `Weapon_${n}`, why: b.tried } }; return; }
+    if (!b.client) { if (!/no i3Body/.test(b.tried[KEY] || '') || Object.values(b.tried).some((r) => /keyed|parse/.test(r))) slot[seq] = { skip: { pack: `Weapon_${n}`, why: b.tried } }; return; }
     // items whose model is this pack: own res name, or a skin name that is this (bodied) pack, else a model file inside it.
     // Only "else": a pack with items of its own also holds the models of what it fires (K201: every GrenadeShell, RPG7: its
     // shells, C5: the triggers, the bow: its arrows), which are not this weapon
@@ -479,7 +477,7 @@ function runPool(kind, tasks) {
 let texIndex = null; // weapon texture index, read once per worker
 const JOB = {
   chara(t, log) {
-    try { return { entry: exportChara({ name: t.name, team: t.team, id: t.id, packDir: t.packDir, animDir: t.animDir, texFallback: t.texFallback, extra: t.extra }, { log, maxTex: t.maxTex }) }; }
+    try { return { entry: exportChara({ name: t.name, team: t.team, id: t.id, packDir: t.packDir, animDir: t.animDir, texFallback: t.texFallback, extra: t.extra }, { log, maxTex: t.maxTex, dds: true }) }; }
     catch (err) { log(`chara ${t.name}: FAILED ${err.stack}`); return { skip: err.message }; }
   },
   // members: the packs of one id in target order. win = the pack that keeps the id ({e, rank}); the others become its aliases.
@@ -490,12 +488,12 @@ const JOB = {
       if (win && win.rank <= m.rank) { (win.e.aliases ||= []).push(m.pack); continue; }
       let e, texFallback = m.texFallback;
       try {
-        e = exportWeapon({ pack: m.pack, id: m.id, kind: m.kind, packDir: m.packDir, texFallback, extra: m.extra }, { log, maxTex });
+        e = exportWeapon({ pack: m.pack, id: m.id, kind: m.kind, packDir: m.packDir, texFallback, extra: m.extra }, { log, maxTex, dds: true });
         if (e.missingTextures.length) { // second pass: any weapon pack that carries the missing maps
           texIndex ||= weaponTextureIndex(log);
           const more = [...new Set(e.missingTextures.flatMap((st) => texIndex.get(st) || []))].filter((f) => !texFallback.includes(f))
             .sort((x, y) => CLIENTS.findIndex((c) => x.startsWith(c.pack)) - CLIENTS.findIndex((c) => y.startsWith(c.pack)));
-          if (more.length) { texFallback = [...texFallback, ...more]; e = exportWeapon({ pack: m.pack, id: m.id, kind: m.kind, packDir: m.packDir, texFallback, extra: m.extra }, { log, maxTex }); }
+          if (more.length) { texFallback = [...texFallback, ...more]; e = exportWeapon({ pack: m.pack, id: m.id, kind: m.kind, packDir: m.packDir, texFallback, extra: m.extra }, { log, maxTex, dds: true }); }
         }
       } catch (err) { skipped.push({ seq: m.seq, skip: { pack: m.pack, why: err.message } }); log(`weapon ${m.pack}: FAILED ${err.message}`); continue; }
       if (win) e.aliases = [...(win.e.aliases || []), win.e.pack];
@@ -517,7 +515,7 @@ const JOB = {
         const e = exportWeapon({ pack: k.pack, id: k.sid, kind: k.kind, packDir: k.packDir, texFallback: k.texFallback, texOverride: (p) => swap.get(stem(normPath(p))) || null,
           extra: { ...k.extra, itemId: k.sItems[0].itemId, itemIds: k.sItems.map((it) => it.itemId), inServer: k.sItems.some((it) => it.inServer), items: undefined,
             skinOf: k.id, skin: k.skin, skinClient: lib.client, skinVersion: CLIENTS.find((c) => c.key === lib.client)?.version, skinMapsFrom: new Set(Object.values(lib.from)).size > 1 ? lib.from : undefined,
-            skinMaps: [...swap.keys()], skinMapsMissing: k.packless ? k.wanted : undefined } }, { log: () => {}, maxTex });
+            skinMaps: [...swap.keys()], skinMapsMissing: k.packless ? k.wanted : undefined } }, { log: () => {}, maxTex, dds: true });
         taken = true;
         return { seq: k.seq, status: 'exported', entry: e };
       } catch (err) { return { seq: k.seq, status: 'noTextures', text: `${k.skin} (${err.message})` }; }
@@ -534,11 +532,8 @@ async function main() {
   let doChars = args.includes('chars'), doWeapons = args.includes('weapons');
   if (!doChars && !doWeapons) doChars = doWeapons = true;
   const log = console.log;
-  if (!fs.existsSync(CLIENTS[0].pack)) { console.error(`pbx: PBCross Pack folder not found: ${CROSS.root}`); process.exit(2); }
-  const repFile = reportPath('export-batch-report.json');
-  let prevReport = {};
-  try { prevReport = JSON.parse(fs.readFileSync(repFile, 'utf8')); } catch { /* first run */ }
-  const report = { ...prevReport, generated: new Date().toISOString(), maxTex, only: only?.source || null }; // chars / weapons sections kept from the last run of each
+  if (!fs.existsSync(CLIENTS[0].pack)) { console.error(`pbx: Pack folder not found: ${CROSS.root}`); process.exit(2); }
+  const report = { maxTex, only: only?.source || null };
   if (doChars) {
     const r = await exportChars({ only, maxTex, embedClips: args.includes('--embed-clips'), dry, log });
     if (only && !r.entries.length) log(`no character matches --only ${only.source}`);
@@ -557,9 +552,8 @@ async function main() {
       inServer: list.filter((e) => e.inServer).length, byClient: Object.fromEntries(CLIENTS.map((c) => [c.key, list.filter((e) => e.client === c.key).length])),
       bytesMB: dry ? 0 : mb(dirBytes(path.join(OUT, 'weapons', 'models'))), skinItemsListed: r.skinStats.listed, skinsWithoutTextures: r.skinStats.noTextures, skinsShadowedByModel: r.skinStats.shadowed.length, skipped: r.skipped };
   }
-  if (!dry) { fs.mkdirSync(path.dirname(repFile), { recursive: true }); fs.writeFileSync(repFile, JSON.stringify(report, null, 1)); }
-  const brief = JSON.parse(JSON.stringify(report, (k, v) => (['skipped', 'untextured', 'skinsWithoutTextures'].includes(k) && Array.isArray(v) ? `${v.length} (see report)` : v)));
-  console.log(JSON.stringify(brief, null, 1), dry ? '' : `\nreport: ${rel(repFile)}`);
+  // lists print as their length, except the skipped packs and their reasons
+  console.log(JSON.stringify(report, (k, v) => (['untextured', 'skinsWithoutTextures'].includes(k) && Array.isArray(v) ? v.length : v), 1));
 }
 
 // main() runs in the parent only; in a worker (runPool) the JOB table answers the messages

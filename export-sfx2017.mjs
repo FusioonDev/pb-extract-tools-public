@@ -18,7 +18,7 @@
 //   weapons { "<item id>": { fire?, swap? } }                                              (wav names, lower)
 //   ai      { "<weapon pack AI (anim/index.json sets[].ai)>": { "<state>": { dur, ev: [[t, name], ...] } } }
 // PFN1 packs (SSG69) do not decode here: those weapons keep sfx/index.json.
-import { assetPath, baseClient, packFilesOf } from './lib/paths.mjs';
+import { assetPath, packFilesOf } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { convertWavs } from './wav-to-ogg.mjs';
@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { carve, decodeContent, parsePack } from './i3pack/unpack.mjs';
 import { scanI3R2 } from './i3r2/i3r2.mjs';
 
-// every content client's packs, lower-case name -> path; Cross wins a pack both have (lib/paths.mjs packFilesOf)
+// the client's packs, lower-case name -> path
 const PACKS = packFilesOf(/\.i3Pack$/i);
 const packPath = (name) => PACKS.get(name.toLowerCase()) ?? '';
 const ASSETS = assetPath('weapons');
@@ -200,7 +200,7 @@ for (const ai of [...new Set(anim.sets.map((s) => s.ai))].sort()) {
   for (const v of Object.values(keep)) for (const [, w] of v.ev) used.add(w);
 }
 // Weapon names come from the Cross catalog (pef-cross, W6): its pb.fireSound / pb.swapSound are the Cross pef's clip names
-const weapons = JSON.parse(fs.readFileSync(assetPath(baseClient('cross'), 'weapons', 'weapons.json'), 'utf8')).weapons;
+const weapons = JSON.parse(fs.readFileSync(assetPath('cross', 'weapons', 'weapons.json'), 'utf8')).weapons;
 
 // ---- fire clips of packs whose file names are encrypted (Sound_Weapon_HandGun_Colt45: Colt/000.wav 001 002) -----------
 // The Colt45 (default pistol 202022, _FireSound WM_COLT_FIRE) had no named clip and HG fell back to a class pack that

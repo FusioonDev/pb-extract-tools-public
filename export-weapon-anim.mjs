@@ -21,15 +21,16 @@
 //   index.json  { sets: [{ ai, states: {<State>: {clip, dur}} }], models: {<model id>: set}, libs: {<clip>: lib file} }
 //   lib/<pack>.json  { source, clips: {<clip path lower>: {name, duration, tracks: [{node, times, T?, R?}]}} }
 //   Times in seconds, T metres (bone-local i3 space), R quaternion x,y,z,w (glTF convention, as in the APF pools).
-import { assetPath, packFilesOf, packSources, rel, sourcePath } from './lib/paths.mjs';
+import { assetPath, packFilesOf, rel, sourcePath } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanI3R2 } from './i3r2/i3r2.mjs';
 import { readAnimPack, sampleTrack } from './i3r2/skin-anim.mjs';
 import { readBody, readSkeleton } from './i3r2/skin.mjs';
+import { bodyScene } from './export-model.mjs';
 
-// every content client's packs, lower-case name -> path; Cross wins a pack both have (lib/paths.mjs packFilesOf; --client narrows)
+// the client's packs, lower-case name -> path
 const PACKS = packFilesOf(/\.i3Pack$/i);
 const ASSETS = assetPath('weapons');
 const OUT = path.join(ASSETS, 'anim');
@@ -115,9 +116,9 @@ function embeddedAnimPacks(d) {
 }
 
 /** skeleton bone names of the pack's LOD 0 (the only nodes a clip track binds to) */
-function skeletonBones(d) {
-  const scene = scanI3R2(d).find((b) => b.objects.some((o) => o.cls === 'i3Body'));
-  if (!scene) return null;
+function skeletonBones(d, pack) {
+  let scene;
+  try { scene = bodyScene(d, pack); } catch { return null; }
   const body = readBody(d, scene, scene.objects.find((o) => o.cls === 'i3Body'));
   return new Set(readSkeleton(d, scene, scene.byId.get(body.lods[0].skeleton)).bones.map((b) => b.name));
 }
@@ -144,11 +145,6 @@ const listOnly = process.argv[2] === '--list';
 const models = JSON.parse(fs.readFileSync(path.join(ASSETS, 'models', 'index.json'), 'utf8')).weapons;
 const packFiles = [...PACKS.values()].map((f) => path.basename(f)).filter((f) => /^Weapon.*\.i3Pack$/i.test(f));
 const packByLow = new Map(packFiles.map((f) => [f.toLowerCase().replace(/\.i3pack$/, ''), f]));
-// a pack another client's same-named one hides (V3.24 Weapon_Compound_Bow_Blue under Cross'): its clips still count (the V3.24
-// bow AI plays Idle_N_1PV / Attack_N_N_1PV, only in that pack), read from its own file into a lib of its own
-const shadowed = packSources().flatMap((s) => fs.readdirSync(s.dir)
-  .filter((f) => /^Weapon.*\.i3Pack$/i.test(f) && PACKS.get(f.toLowerCase()) !== path.join(s.dir, f))
-  .map((f) => ({ file: path.join(s.dir, f), pack: `${s.key}_${f.replace(/\.i3Pack$/i, '')}` })));
 
 // 1) clip library: clip path -> { pack, animPack, index } (first pack holding it wins, the base pack is preferred)
 const lib = new Map();
@@ -173,9 +169,6 @@ for (const f of packFiles) {
       if (!prev || (own && !prev.own)) lib.set(k, { pack: key, file, A, i, own, d: null });
     });
   }
-}
-for (const s of shadowed) for (const A of embeddedAnimPacks(fs.readFileSync(s.file))) {
-  A.entries.forEach((e, i) => { const k = low(e.path); if (!lib.has(k)) lib.set(k, { pack: s.pack, file: s.file, A, i, own: false, d: null }); });
 }
 for (const by of aggAIs) if (by) for (const [k, a] of by) aggByFolder.set(k, aggByFolder.has(k) ? mergeAI([aggByFolder.get(k), a]) : a);
 console.log(`aggregated AIs: ${aggByFolder.size} clip folders`);
@@ -279,7 +272,7 @@ const isAgg = (pack) => /^Weapon_Weapon(AnimPack| |$)/i.test(pack);
 const skelCache = new Map();
 const skelOf = (pack) => {
   const kk = pack.toLowerCase();
-  if (!skelCache.has(kk)) { const f = packByLow.get(kk); skelCache.set(kk, f ? skeletonBones(fs.readFileSync(PACKS.get(f.toLowerCase()))) : null); }
+  if (!skelCache.has(kk)) { const f = packByLow.get(kk); skelCache.set(kk, f ? skeletonBones(fs.readFileSync(PACKS.get(f.toLowerCase())), pack) : null); }
   return skelCache.get(kk);
 };
 /** union of the skeletons of the models using the clip; null (keep every track) when none has a body */
@@ -294,7 +287,7 @@ const libs = {};
 let clips = 0, bad = 0, bytes = 0;
 for (const [pack, list] of byPack) {
   const d = fs.readFileSync(list[0][1].file);
-  const bones = isAgg(pack) ? null : skeletonBones(d);
+  const bones = isAgg(pack) ? null : skeletonBones(d, pack);
   const out = { source: `Clients/${rel(list[0][1].file)}`, tool: 'web-poc/tools/export-weapon-anim.mjs', clips: {} };
   for (const [k, h] of list) {
     try { out.clips[k] = clipJson(h.A.clip(h.i), isAgg(pack) ? unionBones(k) : bones); clips++; } catch (e) { bad++; console.warn(`${pack}: ${k} ${e.message}`); continue; }

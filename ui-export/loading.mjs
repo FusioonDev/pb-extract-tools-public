@@ -4,15 +4,15 @@
 // Per map: Pack/<Map>_Images_NoText.i3Pack (3.123 BR) = World/<Map>/Images_NoText/Load_<Map>.i3i (16:9) and Load_<Map>_43.i3i (4:3).
 // Maps that ship only team variants (Helispot) or whose pack is the plain <Map>_Images.i3Pack use load_<Map>_Blue/_Red.
 // Generic fallback (maps without art): PBKaybo UI_Loading.i3Pack Gui/Loading/Loading.i3i.
-import { assetPath, clientPath } from '../lib/paths.mjs';
+import { assetPath, clientPath, rel } from '../lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parsePack, decodeContent } from '../i3pack/unpack.mjs';
 import { readI3IB, decodeI3IB, encodePNG } from '../i3r2/skin-glb.mjs';
 
-const BR = clientPath('br3123', 'Pack');
-const KAYBO = clientPath('kaybo', 'Pack');
+const BR = clientPath('Pack');
+const KAYBO = clientPath('Pack');
 const OUT = assetPath('ui', 'loading');
 
 /** Files of a pack in memory (node paths ignored: some packs store absolute D:\... paths). */
@@ -65,6 +65,6 @@ for (const m of maps) {
 }
 
 const gen = files(path.join(KAYBO, 'UI_Loading.i3Pack')).find((f) => f.name === 'Loading.i3i');
-index.generic = { file: '_generic.png', ...toPng(gen.buf, '_generic.png'), source: 'PBKaybo UI_Loading.i3Pack Gui/Loading/Loading.i3i' };
+index.generic = { file: '_generic.png', ...toPng(gen.buf, '_generic.png'), source: `${rel(path.join(KAYBO, 'UI_Loading.i3Pack'))}:Gui/Loading/Loading.i3i` };
 fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify(index, null, 1));
 console.log(`${Object.keys(index.maps).length}/${maps.length} maps with art`, JSON.stringify(index.generic));

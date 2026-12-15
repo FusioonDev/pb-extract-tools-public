@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Battle HUD art from the Point Blank Cross client ONLY (Clients/PBCross) -> public/assets/ui/cross-hud/ (docs/CROSS_UI.md).
-//   pbx ui cross-hud
+//   pbx run cross-hud <client> <out>
 //
 // No other client is read: the HUD of Cross is code-drawn (CHud / CHUD_* / CBattleHUD_MiniMap in PointBlank.exe), so the
 // art is the cell sheets the exe binds, and the element positions come from the exe (hud-layout.json, RE sweep).
@@ -18,13 +18,14 @@
 // totalTexCnt). NOT the 2017 minfo (no RealMapScale / RealBakedSize): the world -> minimap transform must come from the
 // Cross exe (CBattleHUD_MiniMap, RE group), not from a value in this file. Airport and Kickpoint have 0 files in the
 // Cross packs: reported as missing.
-import { assetPath, baseClient, clientPath, packSources, pefDir, rel } from '../lib/paths.mjs';
+import { assetPath, clientPath, rel } from '../lib/paths.mjs';
+import { pef as pefTable } from '../lib/pef.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parsePack, decodeContent } from '../i3pack/unpack.mjs';
 import { readI3IB, decodeI3IB, encodePNG } from '../i3r2/skin-glb.mjs';
 
-const PACK = clientPath(baseClient('cross'), 'Pack');
+const PACK = clientPath('Pack');
 const OUT = assetPath('ui', 'cross-hud');
 const index = { format: 'pb-cross-hud/1', generated: new Date().toISOString(), tool: 'pb-extract-tools-cross/ui-export/cross-hud.mjs', client: 'PBCross', textures: {}, killIcons: {}, minimaps: {} };
 
@@ -86,7 +87,8 @@ fs.mkdirSync(path.join(OUT, 'minimap'), { recursive: true });
 // ---- HUD sheets
 for (const [pack, re] of SHEET_PACKS) {
   const file = path.join(PACK, `${pack}.i3Pack`);
-  if (!fs.existsSync(file)) throw new Error(`cross-hud: ${rel(file)} missing`);
+  // the sheets, minimaps and radar are separate outputs: a client without one sheet pack (V3.24: UI_Hud) keeps the rest
+  if (!fs.existsSync(file)) { console.log(`hud: client has no ${pack}.i3Pack, its sheets skipped`); continue; }
   for (const f of unpackTo(file)) {
     const full = `${f.path}/${f.name}`.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\//, '');
     if (!re.test(full)) continue;
@@ -116,7 +118,7 @@ for (const [pack, re] of SHEET_PACKS) {
   // ord = the weapon's _UIShapeIndex in the Cross Weapon.pef (CHud::SetKillText 0x741210 -> 0x7a8140 / 0x7a7f20 / 0x7a8240),
   // key = classType * 1000 + number (item id without the slot digit). Dino class 19 (by name) and class 100 (no weapon: fall /
   // other, table 0xd62d10) are not mapped yet.
-  const pef = JSON.parse(fs.readFileSync(pefDir('br', 'Weapon.json'), 'utf8'));
+  const pef = pefTable('Weapon');
   const ord = {};
   const walk = (o) => { for (const v of Object.values(o)) if (v && typeof v === 'object') { if ('_UIShapeIndex' in v && '_ClassType' in v) ord[v._ClassType * 1000 + v._Number] = v._UIShapeIndex; else walk(v); } };
   walk(pef.WeaponList?.Weapon ?? pef);
@@ -124,14 +126,10 @@ for (const [pack, re] of SHEET_PACKS) {
   console.log(`kill icons: ${pages.filter(Boolean).length} pages, ${Object.keys(ord).length} weapons`);
 }
 
-// <Map><suffix>.i3Pack of every content client, the first client (Cross) winning a map both have: [{ map, f, file }]
+// <Map><suffix>.i3Pack of the client: [{ map, f, file }]
 function mapPacks(re) {
-  const out = new Map();
-  for (const { dir } of packSources()) for (const f of fs.readdirSync(dir).filter((n) => re.test(n))) {
-    const map = f.replace(re, '');
-    if (!out.has(map.toLowerCase())) out.set(map.toLowerCase(), { map, f, file: path.join(dir, f) });
-  }
-  return [...out.values()].sort((a, b) => a.map.localeCompare(b.map));
+  return fs.readdirSync(PACK).filter((n) => re.test(n)).map((f) => ({ map: f.replace(re, ''), f, file: path.join(PACK, f) }))
+    .sort((a, b) => a.map.localeCompare(b.map));
 }
 
 // ---- minimaps: <Map>_TabMinimap.i3Pack holds tab_mini_<Map>.i3i + info_<Map>.txt (the Cross name; 2017 uses minfo_)

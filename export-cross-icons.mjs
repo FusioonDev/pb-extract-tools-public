@@ -60,7 +60,7 @@
 // China, ...; the arrays carry 18/19 elements for 15 nlf lines); `nationDiff` lists the fields where Brazil differs from
 // _Default_. A ShopItem whose Brazil _GroupIndex is 0 is not sold there: no web id.
 // Cells with less than 2 % opaque pixels go to `missing` (transparent = no picture in the client either).
-import { assetPath, baseClient, clientPath, rel } from './lib/paths.mjs';
+import { assetPath, clientPath, clientPathOpt, rel } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,8 +70,8 @@ import { parsePef, toJSON } from './pef/pef2json.mjs';
 import { decodeVTexImage } from './ui-export/vtex-crypt.mjs';
 import { contentWeapons, crossWeaponPef } from './lib/cross-weapons.mjs';
 
-const KEY = baseClient('cross');
-const CLIENT = clientPath(KEY);
+const KEY = 'cross'; // the output layout's folder name (ui/cross, cross/weapons)
+const CLIENT = clientPath();
 const PACKS = path.join(CLIENT, 'Pack');
 const OUT = assetPath('ui', KEY, 'icons');
 const SHEET = (name) => `${KEY}/icons/${name}.png`;
@@ -282,7 +282,7 @@ for (const [id, name] of Object.entries(WEB.goods)) {
 // the same one the model and the audit use. Only fills ids the join above left out.
 if (fs.existsSync(assetPath(KEY, 'weapons', 'weapons.json'))) {
   for (const w of JSON.parse(fs.readFileSync(assetPath(KEY, 'weapons', 'weapons.json'), 'utf8')).weapons) {
-    const r = byName.weapon[/^pef-cross:[^/]+\/(.+)$/.exec(w.pb?.src ?? '')?.[1]];
+    const r = byName.weapon[/^pef:[^/]+\/(.+)$/.exec(w.pb?.src ?? '')?.[1]];
     if (r) put(icons, w.id, { ...r, match: 'catalog' }, 'weapon');
   }
   // [INFERIDO] blocks with no WeaponSelect cell of their own (no or a transparent _UIShapeIndex) take the cell of the Cross block of
@@ -290,32 +290,36 @@ if (fs.existsSync(assetPath(KEY, 'weapons', 'weapons.json'))) {
   // the single P99 the P99-Hak_CIC. C4 has no UI art at all (no cell, empty UiPath): no icon.
   const cellAlias = (n) => (/^BoneKnife/.test(n) ? `Dual_${n}` : n === 'KrissSuperV_Vector_Dummy' ? 'KrissSuperV_Vector' : n === 'P99' ? 'P99-Hak_CIC' : null);
   for (const w of JSON.parse(fs.readFileSync(assetPath(KEY, 'weapons', 'weapons.json'), 'utf8')).weapons) {
-    const to = cellAlias(/^pef-cross:[^/]+\/(.+)$/.exec(w.pb?.src ?? '')?.[1] ?? ''), r = to && byName.weapon[to];
+    const to = cellAlias(/^pef:[^/]+\/(.+)$/.exec(w.pb?.src ?? '')?.[1] ?? ''), r = to && byName.weapon[to];
     if (r) put(icons, w.id, { ...r, match: `alias ${to} [INFERIDO]` }, 'weapon');
   }
 }
 
-// weapons only a content client has (lib/cross-weapons.mjs contentWeapons, keyed by their item id there). V3.24 draws them from its
+// weapons under their own pef ITEMID (lib/cross-weapons.mjs contentWeapons). V3.24 draws them from its
 // UI_V11 WeaponSelect atlases (.i3VTexImage, plain or encrypted: vtex-crypt.mjs). UI_V11_VTexList_Template ButtonImageSet_WeaponShape
 // {n+1}_hs: 60 shapes on weapon_select{n}_a then 28 on weapon_select{n}_b, 183x80 cells, 5 columns, 1 px gutter, so _UIShapeIndex i
 // -> n = i / 88, c = i % 88. Templates stop at n = 20; past it the same layout is [INFERIDO], confirmed by the index numbers
 // painted on the art (weapon_select31_a row 0 = 2732, weapon_select31_b row 0 = 2792). A single BoneKnife with no index takes the
 // cell of the Dual_ block of its skin, as cellAlias above [INFERIDO].
-const CONTENT_VTEX = { v324: ['Locale', 'Thai', 'UI_V11', 'VTexList'] };
-for (const it of contentWeapons().items) {
-  const ui = it.w._UIShapeIndex ?? (/^BoneKnife/.test(it.key) ? crossWeaponPef(it.client).WeaponList.Weapon.Dual?.[`Dual_${it.key}`]?._UIShapeIndex : null);
-  const dir = CONTENT_VTEX[it.client];
-  if (!dir || ui == null || ui < 0) continue;
-  const n = Math.floor(ui / 88), c = ui % 88, file = `weapon_select${n}_${c < 60 ? 'a' : 'b'}`, atlas = `${it.client}_${file}`, k = c < 60 ? c : c - 60;
-  const vtex = clientPath(it.client, ...dir, `${file}.i3VTexImage`);
+// the client's Locale/<locale>/UI_V11/VTexList folder (V3.24: Locale/Thai), null when it has none
+const VTEX_DIR = (() => {
+  const loc = clientPathOpt('Locale');
+  const l = loc && fs.readdirSync(loc).find((d) => fs.existsSync(path.join(loc, d, 'UI_V11', 'VTexList')));
+  return l ? path.join(loc, l, 'UI_V11', 'VTexList') : null;
+})();
+for (const it of VTEX_DIR ? contentWeapons().items : []) {
+  const ui = it.w._UIShapeIndex ?? (/^BoneKnife/.test(it.key) ? crossWeaponPef().WeaponList.Weapon.Dual?.[`Dual_${it.key}`]?._UIShapeIndex : null);
+  if (ui == null || ui < 0) continue;
+  const n = Math.floor(ui / 88), c = ui % 88, file = `weapon_select${n}_${c < 60 ? 'a' : 'b'}`, atlas = `own_${file}`, k = c < 60 ? c : c - 60;
+  const vtex = path.join(VTEX_DIR, `${file}.i3VTexImage`);
   // a missing or undecodable sheet skips its icons (logged), not the whole step
   if (!atlases[atlas]) {
     const img = fs.existsSync(vtex) ? decodeVTexImage(fs.readFileSync(vtex)) : null;
-    if (!img) { console.warn(`  ${it.client} ${it.key}: ${file} ${fs.existsSync(vtex) ? 'does not decode' : 'missing'}, no icon`); continue; }
+    if (!img) { console.warn(`  ${it.key}: ${file} ${fs.existsSync(vtex) ? 'does not decode' : 'missing'}, no icon`); continue; }
     putAtlas(atlas, img);
   }
-  const r = cell(`weapon:${it.client}:${it.key}`, atlas, (k % 5) * 184 + 1, Math.floor(k / 5) * 81 + 1, 183, 80,
-    { family: 'weapon', name: it.key, client: it.client, list: 'WeaponSelect', index: ui });
+  const r = cell(`weapon:own:${it.key}`, atlas, (k % 5) * 184 + 1, Math.floor(k / 5) * 81 + 1, 183, 80,
+    { family: 'weapon', name: it.key, list: 'WeaponSelect', index: ui });
   if (r) put(icons, it.itemId, { ...r, match: 'content' }, 'weapon');
 }
 

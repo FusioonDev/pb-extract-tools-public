@@ -16,7 +16,7 @@
 //                 names: {<norm(name)>: <AI>}, zoomType: {<itemId>: _ZoomType}, fallback: {<itemId>: why}, bundles }
 //   <dir>.glb   animation-only GLB per clip folder (AssultRifle3_AUG-A3.glb, AssultRifle3_Common.glb, ...): nodes = the
 //               arms_1pv.glb joint names, clips named by key "<Folder>/<Sub>/<Clip>" (path under Chara/<Name>/1PV/).
-import { assetPath, baseClient } from './lib/paths.mjs';
+import { assetPath } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,7 +75,7 @@ export function resolve1pv(name = 'SWAT_Male') {
   const hasIdle = (k) => !!(U[k]?.stances.AttackIdle?.Idle?.clip || U[k]?.stances.AttackIdle?.RightIdle?.clip);
   // LinkedToCharaAI of the PBCross weapon.pef block (tools/pef-cross.mjs)
   const byId = pefById();
-  const catalog = JSON.parse(fs.readFileSync(path.join(ASSETS, baseClient('cross'), 'weapons/weapons.json'), 'utf8')).weapons;
+  const catalog = JSON.parse(fs.readFileSync(path.join(ASSETS, 'cross', 'weapons/weapons.json'), 'utf8')).weapons;
   const weapons = {}, names = {}, fallback = {}, zoomType = {};
   for (const w of catalog) {
     const p = byId.get(w.id);

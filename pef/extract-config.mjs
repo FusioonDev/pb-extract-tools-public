@@ -1,8 +1,4 @@
-#!/usr/bin/env node
-// Config extractor for the OLD (2017) PB client: Clients/PBKaybo/GameData/Apps/PB/Pack/Script.i3Pack
-// -> extracted/pef2017/{raw,br}/<File>.json   (+ the plain files: .ini/.nlf/.i3Game)
-//
-//   node pef/extract-config.mjs [Script.i3Pack] [--nation N]
+// PEF readers (lib/pef.mjs reads the client's tables through them). readScriptPack: the 2017 (Kaybo) Script.i3Pack layout.
 //
 // Script.i3Pack layout (solved statically, 2026-09-27):
 //   I3R2 container, 2 i3PackNodes ("", "config"). The "config" node record holds the PFN3 file table:
@@ -23,16 +19,6 @@
 //   The BR client reads slot 1 (default --nation 1). raw/ keeps all 19 slots.
 // A value and a sub-key with the same name (e.g. Gun/K-2: Damage=int and Damage{HelmetPenetrate..})
 // are emitted as "Damage" and "Damage{}".
-import { clientPath, extractedPath, baseClient } from '../lib/paths.mjs';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const args = process.argv.slice(2);
-const ni = args.indexOf('--nation');
-const NATION = ni >= 0 ? +args.splice(ni, 2)[1] : 1;
-const PACK = args[0] || clientPath(baseClient('kaybo'), 'Pack', 'Script.i3Pack');
-const OUT = extractedPath('pef2017');
 
 function ror(e, k) {
   const n = e.length, o = Buffer.alloc(n);
@@ -134,19 +120,4 @@ export function resolveNation(o, idx) {
     return n;
   }
   return o;
-}
-
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const files = readScriptPack(fs.readFileSync(PACK));
-  for (const d of ['raw', 'br', 'files']) fs.mkdirSync(path.join(OUT, d), { recursive: true });
-  for (const f of files) {
-    if (!f.name.endsWith('.pef')) { fs.writeFileSync(path.join(OUT, 'files', f.name), f.data); console.log('file', f.name, f.size); continue; }
-    const base = f.name.replace(/\.pef$/, '');
-    const tree = parsePef(f.data);
-    fs.writeFileSync(path.join(OUT, 'raw', base + '.json'), JSON.stringify(tree));
-    const root = tree.RegistryRoot ?? tree;
-    fs.writeFileSync(path.join(OUT, 'br', base + '.json'), JSON.stringify(resolveNation(root, NATION), null, 1));
-    console.log('pef ', f.name, f.size);
-  }
-  console.log('out:', OUT, 'nation slot', NATION);
 }

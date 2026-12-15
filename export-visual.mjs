@@ -27,7 +27,7 @@
 //   format & 0xfff: 0x680 DXT1 (no alpha), 0x681 DXT1 (1-bit alpha), 0x602/0x603 DXT2/3,
 //   0x604/0x605 DXT4/5, otherwise uncompressed (bytes/pixel inferred from the payload size, BGR(A)).
 
-import { assetPath, clientPath, baseClient } from './lib/paths.mjs';
+import { assetPath, clientPath } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -263,7 +263,7 @@ function attrObjTexture(buf, file, a) { // i3TextureBindAttr / i3LuxMapBindAttr 
   return ao ? file.byId.get(buf.readUInt32LE(ao.off) & 0xffff) || null : null;
 }
 
-export function exportVisual(mapName, { packDir = clientPath(baseClient('cross'), 'Pack'), outRoot = assetPath('maps'), log = console.log, dirName, ddsOnly = false, sky = false } = {}) {
+export function exportVisual(mapName, { packDir = clientPath('Pack'), outRoot = assetPath('maps'), log = console.log, dirName, ddsOnly = false, sky = false } = {}) {
   const packFile = path.join(packDir, `${mapName}.i3Pack`);
   const d = fs.readFileSync(packFile);
   const scenes = scanI3R2(d).filter((b) => b.objects.some((o) => o.cls === 'i3Geometry'))
@@ -435,7 +435,6 @@ export function exportVisual(mapName, { packDir = clientPath(baseClient('cross')
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const opt = (k) => { const i = args.indexOf(k); if (i < 0) return undefined; const v = args[i + 1]; args.splice(i, 2); return v; };
-  opt('--client'); // read by baseClient() from argv
   const packDir = opt('--pack-dir') ?? opt('--root'), outRoot = opt('--out'), dirName = opt('--name'); // --root: alternative pack root (e.g. Clients/PBKaybo/GameData/Apps/PB/Pack)
   const checkOnly = args.includes('--check-only'); if (checkOnly) args.splice(args.indexOf('--check-only'), 1);
   const sky = args.includes('--sky'); if (sky) args.splice(args.indexOf('--sky'), 1);

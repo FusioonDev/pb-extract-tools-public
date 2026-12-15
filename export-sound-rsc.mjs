@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Per-sound volume / distance table of the 2017 client (i3GameResSound data of the sound resource lists).
 //
-//   node export-sound-rsc.mjs     # -> src/game/data/soundRsc2017.json (committed, ~35 KB)
+//   -> data/soundRsc.json
 //
 // Clients/PBCross/Pack/Sound.i3Pack holds the resource lists Sound/{Weapon,Character,Voice,Object,
 // Interface,Dinosaur}.RSC. Layout (i3ResourceManager::LoadRSC, i3FrameworkDx): "RSCF" u32 count, then per entry
@@ -14,14 +14,14 @@
 // the own 1PV shot, announcer, radio, UI) and +0x14 otherwise. A few entries have max < min (WM_Jackhammer_*: 5 / 50);
 // they are kept as they are: the engine uses them that way.
 // Output: { files: { "<wav name lower, no ext>": [min, max, vol, lvol] } }. Dinosaur.RSC is left out (no dino mode).
-import { clientPath, generatedPath, baseClient } from './lib/paths.mjs';
+import { clientPath, dataPath } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeContent, parsePack } from './i3pack/unpack.mjs';
 
-const PACK = clientPath(baseClient('cross'), 'Pack', 'Sound.i3Pack');
-const OUT = generatedPath('game/data/soundRsc2017.json');
+const PACK = clientPath('Pack', 'Sound.i3Pack');
+const OUT = dataPath('soundRsc.json');
 const LISTS = ['Weapon.RSC', 'Character.RSC', 'Voice.RSC', 'Object.RSC', 'Interface.RSC'];
 
 function parseRsc(b, list) {

@@ -1,6 +1,6 @@
 # CLAUDE.md — pb-extract-tools
 
-`pbx` reads Point Blank client folders the user owns and exports them to open formats (GLB, PNG, DDS, OGG, JSON, TS). The web client in `point-blank-webport` consumes the output. Read `README.md` first: commands, flags, clients, output formats, troubleshooting.
+`pbx extract <client> <out>` reads one Point Blank client folder the user owns and exports it to open formats (GLB, PNG, DDS, OGG, JSON). The web client in `point-blank-webport` consumes the output. Read `README.md` first: the command, the steps, mods, troubleshooting.
 
 Nothing in this repository is game data. Keep it that way.
 
@@ -8,38 +8,40 @@ Nothing in this repository is game data. Keep it that way.
 
 | Path | What it is |
 |---|---|
-| `pbx.mjs` | CLI entry. Dispatches the `export`, `ui`, `re`, `snapshot`, `verify`, `sound`, `unpack` commands. `CMDS` and `ALL` (the `export all` order and `after` waits) live here |
-| `export-*.mjs`, `audit-*.mjs`, `ui-export/` | one exporter per output family |
-| `lib/paths.mjs` | the only place that knows where clients, assets, the web app and the server live |
-| `pef/`, `pef-cross.mjs`, `re/` | reverse-engineering helpers that parse the client's PEF tables and binaries |
+| `pbx.mjs` | CLI: `extract`, `run`, `unpack`. `STAGES` is the pipeline: stages in order, the steps of a stage side by side |
+| `export-*.mjs`, `match-data.mjs`, `ui-export/`, `camera/`, `bloodtex/`, `wav-to-ogg.mjs` | the steps, one per output family |
+| `lib/paths.mjs` | the only place that knows where the client, the output and the server live (`PB_CLIENT`, `PB_OUT`, `PB_SERVER`) |
+| `lib/pef.mjs` | the client's PEF tables (`Script.i3Pack`), parsed in memory once per process |
+| `lib/server.mjs` | server data reads (seed SQL rows, `MapStructure.xml`, item names) |
+| `pef/`, `pef-cross.mjs`, `re/` | parsers of the client's PEF tables and binaries |
 | `i3pack/`, `i3r2/`, `iia2/`, `i3gui/` | readers for the i3Engine container formats |
-| `camera/`, `bloodtex/`, `asset-lod/` | helpers for specific exporters |
-| `pbx.config.json` | local settings written by `pbx init`. Git-ignored |
 
 ## Commands
 
 ```sh
 npm install
-npm run pbx -- doctor                                  # clients found, which steps can run
-npm run pbx -- export all --client cross --dry-run     # lists the steps and their waits, writes nothing
-npm run pbx -- export all --jobs 1                     # one step at a time, in ALL order (default: min(4, cores / 3, RAM / 2 GB) at once)
-npm run pbx -- export <name> --client cross            # one step
-npm run pbx -- snapshot                                # copy what a mass re-export will rewrite
-npm run pbx -- snapshot --restore                      # revert to the last snapshot
-npm run pbx -- help
+node pbx.mjs extract <client> <out> --server <root>   # the whole pipeline into an empty <out>
+node pbx.mjs run <step> <client> <out>                 # one step, into an existing export
+node --test test/mod-json.test.mjs                     # mod pruning
+node --test test/skin-anim.test.mjs                    # skinned animation reader (needs PB_CLIENT)
 ```
 
-Settings: flag, then env (`PB_CLIENTS`, `PB_ASSETS`, `PB_WEB`, `PB_SERVER`, `PB_CLIENT_<KEY>`, `PB_BASE_CLIENT`), then `pbx.config.json`, then default. `--web` points at the web app source (its `src/` receives the generated `.ts`). `--server` points at a server root (`server/runtime`, `db/init/001_init.sql`, or `old/`).
+## Design
+
+- **Extracting does one thing.** No caches, state, snapshots, verify or audit steps, reports or log files. Output goes to the console; every run writes a fresh, empty `<out>`.
+- **One client per run.** Every step reads only `PB_CLIENT`. Never read a second client or the web app's source. The one exception: `batch` under `--mod --fallback` (`PB_FALLBACK`) takes a model pack the client lacks or holds as a stub from the base client, and prints a `warning:` line for each.
+- **`--mod` runs the `content: true` steps only** (`STAGES`): the rest writes the base's own UI, strings and data tables.
+- **Missing input = skipped.** A step that reads a client file the client lacks exits with `MISSING_INPUT` (`lib/paths.mjs`, through the `ENOENT` handler); `pbx` reports it as skipped. Do not add `existsSync` guards that hide a broken export, and do not add a list of needed files to `STAGES`.
+- **Order lives in `STAGES`.** A step may read only what earlier stages wrote. When a step starts reading another step's output, move it to a later stage. Check with a run whose stages run in reverse (`--jobs 1`).
+- **Data for the web app is JSON in `<out>/data/`**, never source code.
 
 ## Safety
 
-- **Dry run first.** `export all --dry-run` before any run that writes many files.
-- **Snapshot before a mass re-export.** `pbx snapshot`; revert with `pbx snapshot --restore`.
-- **Never run `export all`, or any step that rewrites many files, without the user's go-ahead.**
+- **Never run `extract` into the web app's `public/assets`, or any big run, without the user's go-ahead.**
 - **Never delete through links or junctions.** Output folders can be linked to other drives. Remove files by their real path, and check the target first.
-- **Never commit** game files, `out/`, `extracted/`, `snapshots/`, `pbx.config.json`, or any copy of a client. They are git-ignored; keep it that way.
-- **Only read the client.** Exporters never write into a client folder.
-- **Missing client or pack:** let it fail through `lib/paths.mjs` with one line that names the expected path. Do not add stack traces. Do not add `existsSync` guards that hide a broken export.
+- **Never commit** game files, `out/`, or any copy of a client. They are git-ignored; keep it that way.
+- **Only read the client.** Steps never write into a client folder.
+- **Missing client file:** let it fail through `lib/paths.mjs` with one line that names the expected path. No stack traces.
 
 ## Fidelity
 
@@ -49,21 +51,17 @@ Settings: flag, then env (`PB_CLIENTS`, `PB_ASSETS`, `PB_WEB`, `PB_SERVER`, `PB_
 
 ## Paths
 
-- **No absolute paths in what is shared.** Committed code, config and generated output never hardcode a machine path: build each one at runtime (`lib/paths.mjs`, the script's own folder, the working folder or an env var), so a copied repo runs without edits. Machine-local, git-ignored files (`extracted/` state and caches, logs, `pbx.config.json`) may store absolute paths.
-- Keep every path in `lib/paths.mjs`. Do not hardcode `../..`, client folder names, or where a sibling project sits. Add a setting there if one is missing.
-- Steps that need the web app source or server data stay gated in `pbx.mjs` (`web: true`, `server: true`).
-- The server layouts differ. The public layout has `server/runtime` and `db/init/001_init.sql`. The older private layout also has `old/runtime/db-init/*.sql` and `old/`. A step that reads server data must work with the public layout, and keep working with the older one when `old/` exists.
+- **No absolute paths in what is shared.** Committed code and output never hardcode a machine path: build each one from `lib/paths.mjs`, the script's own folder or an env var.
+- Keep every path in `lib/paths.mjs`. Do not hardcode `../..`, client folder names, or where a sibling project sits.
+- Steps that need server data, or the output of a step that does, have `server: true` in `STAGES`.
+- The server layouts differ. The public layout has `server/runtime` and `db/init/001_init.sql`. The older private layout also has `old/`. A step that reads server data must work with the public layout, and keep working with the older one when `old/` exists.
 
 ## Code rules
 
 - **Runtime:** Node ≥ 22.7, ESM `.mjs`. Do not add a runtime dependency without asking.
-- **Python tools** (`re` helpers) read client paths from `PB_CLIENT_<KEY>`, which `pbx` sets for them.
 - **Comments:** match the density and style of the file you edit.
+- `lib/mod-json.mjs` has a twin in the web app (`scripts/modMerge.ts`): change both together, with the same test vectors (`node --test test/mod-json.test.mjs`).
 
-## Adapting to another client
+## Other clients
 
-The tools were built and tested against Point Blank Cross. Other clients use the same i3Engine formats. Add a key to `CLIENTS` in `lib/paths.mjs`, then check each exporter that names a client. Compare the pack names and the PEF tables with the Cross output before you trust a new client's export.
-
-Cross is the only client of the base assets. Another client is exported as a theater mod of the web app: `export all --client <key> --mod <id>` (README "Theater mods"). Never merge another client into the base output. `lib/mod-json.mjs` has a twin in the web app (`scripts/modMerge.ts`): change both together, with the same test vectors (`node --test test/mod-json.test.mjs`).
-
-README "Other clients (not Cross)" lists what blocks each key today. A step follows `--client` only when its `CMDS` entry has `base: true`. Its script must also call `baseClient`. `export all --client <key>` needs its own `--out`.
+The tools were built and tested against Point Blank Cross; the other clients use the same i3Engine formats. Run `extract` on the client and read the skip lines and failures. Compare its output with the Cross export before you trust it. Cross is the only client of the web app's base assets; any other client is exported as a theater mod (`--mod`, README "Theater mods").

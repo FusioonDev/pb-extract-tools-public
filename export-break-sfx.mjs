@@ -9,13 +9,13 @@
 // Sound/Ambient/Redrock -> Sound_Ambient_Redrock.i3Pack). Writes the wav length (s) as `dur` of every stateSounds entry (the
 // replay period of a looping clip, mapProps.ts). Glass objects carry no i3Sound of their own: they get OB_Glass_Big_Explosion
 // [INFERIDO], the sound the other glass objects (Outpost, Stormtube...) name.
-import { assetPath, clientPath, baseClient } from './lib/paths.mjs';
+import { assetPath, clientPath } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { convertWavs } from './wav-to-ogg.mjs';
 import { carve, parsePack, decodeContent } from './i3pack/unpack.mjs';
 
-const PACKS = clientPath(baseClient('cross'), 'Pack');
+const PACKS = clientPath('Pack');
 const OUT = assetPath('weapons', 'sfx', 'objects');
 const IDX = assetPath('objects', 'index.json');
 const index = JSON.parse(fs.readFileSync(IDX, 'utf8'));
