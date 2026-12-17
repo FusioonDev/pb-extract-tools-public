@@ -37,7 +37,7 @@
 // GLB layout = weapons: AxisRotate (i3 -> three) > HelmetDummy (origin) > meshes; the runtime strips AxisRotate and
 // parents HelmetDummy's content to HelmetPointDummy (src/game/charEquip.ts). Never deletes public/assets folders:
 // files are overwritten in place.
-import { assetPath, clientPath, dbInitPathOpt, oldServerPathOpt, packFile, rel } from './lib/paths.mjs';
+import { BASE, assetPath, clientPath, dbInitPathOpt, oldServerPathOpt, packFile, rel } from './lib/paths.mjs';
 import { pef } from './lib/pef.mjs';
 import { shopItemNames, visibleShopIds } from './lib/server.mjs';
 import fs from 'node:fs';
@@ -327,6 +327,8 @@ function buildEntries(plan) {
 // (Bone_FaceGearAttach has the same place; the whole-body packs lack both, their HelmetPointDummy sits there); body = Character.pef ResPostName (M_M_AcidPol). The model: <name>.i3Pack's own scene, else the shared model
 // of its kind (SHARED) under the item's own maps, which are in <name>.i3Pack or in a variation pack (*_Vari*).
 // A chara wears its PartsList head and face items by default. A Skin whose Common._Equipment.Headgear is 0 wears none.
+// Under --mod, a chara whose model is the base's (pruned from the mod) keeps the base's default items: the PartsList items fit
+// the part-built body of that name, and clip through the base's whole-body head (D-Fox's hair through O_H_DFox_Ori).
 const SLOTS = { Head: 'head', Facegear: 'face', Beret: 'beret' };
 // [INFERIDO] no table names the shared model: by kind, and for berets by the variation pack that holds their maps
 const SHARED = [
@@ -371,6 +373,26 @@ function avatarModel(name, team, variations) {
   return { d: model.P.d, scene: model.P.scene, pack: model.pack, tex, name: model.P.body.name, id: `${model.pack}|${map('diff')?.srcPath ?? ''}` };
 }
 
+/**
+ * A character's own default items fit it, whatever name the client gives its body in their _Transform: D-Fox's hat has M_M_DFOX,
+ * the RedBulls' F_M_RedBulls, the Madness ones the plain body. Such an item has one body on the character's team: that one is
+ * taken as the character's. [INFERIDO]
+ */
+export function fitOwnItems(charas, entries) {
+  for (const { fit, helmet, mask } of Object.values(charas)) for (const key of [helmet, mask]) {
+    const fits = key && entries[key].fits;
+    if (!fits || fits[fit]) continue;
+    const team = Object.keys(fits).filter((f) => f.split(':')[0] === fit.split(':')[0]);
+    if (team.length === 1) fits[fit] = fits[team[0]];
+  }
+}
+
+/** --mod: the chara's model.glb is the base's, byte for byte (pbx prunes it from the mod) */
+function baseModel(id) {
+  const own = path.join(ASSETS, 'chars', id, 'model.glb'), base = BASE && path.join(BASE, 'chars', id, 'model.glb');
+  return !!base && fs.existsSync(own) && fs.existsSync(base) && fs.readFileSync(own).equals(fs.readFileSync(base));
+}
+
 function exportAvatarHeadgear(e17, chars) {
   const variations = fs.readdirSync(PACKS).filter((f) => /^A_[FHE]_.*_Vari(ation)?_?.*\.i3Pack$/i.test(f)).map((f) => avatarPack(path.basename(f, path.extname(f))).tex);
   const entries = {}, items = {}, keyOfItem = new Map(), missing = [];
@@ -405,8 +427,9 @@ function exportAvatarHeadgear(e17, chars) {
     const def = [c.itemId, ...(c.itemIds ?? [])].map((id) => byItem.get(id)).find(Boolean);
     if (!def || skins.get(def.PartsList?.ResDftPartSkin)?.Common?._Equipment?.Headgear === 0) continue;
     const worn = (part) => keyOfItem.get(def.PartsList?.[part]) ?? null;
-    charas[c.id] = { family: familyOf(c).family, fit: `${c.team}:${def.ResPostName}`, helmet: worn('ResDftPartHead'), mask: worn('ResDftPartFace') };
+    charas[c.id] = { family: familyOf(c).family, fit: `${c.team}:${def.ResPostName}`, ...(!baseModel(c.id) && { helmet: worn('ResDftPartHead'), mask: worn('ResDftPartFace') }) };
   }
+  fitOwnItems(charas, entries);
   const index = { generated: new Date().toISOString(), note: `${NOTE} V3.24 layout: entries[key].fits["team:body"] = { file, at: [x, y, z, scale] } on the attach bone, for charas[id].fit; charas[id].helmet / mask = its own default items. Recolours use the shared model of their kind [INFERIDO].`, attach: 'Bone_HeadGearAttach', charas, entries, items };
   fs.mkdirSync(OUT, { recursive: true });
   fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify(index));

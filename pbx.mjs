@@ -156,7 +156,7 @@ async function extract() {
   if (!Number.isInteger(jobs) || jobs < 1) die('--jobs needs a whole number >= 1');
   fs.mkdirSync(out, { recursive: true });
   // inner pools (batch, maps, ogg ...) split the cores between the steps that run at once
-  const env = { PB_CLIENT: client, PB_OUT: out, PB_JOBS: String(Math.max(1, Math.floor(os.availableParallelism() / jobs))), ...(server && { PB_SERVER: folder(server, '--server') }), ...(fallback && { PB_FALLBACK: fallback }) };
+  const env = { PB_CLIENT: client, PB_OUT: out, PB_JOBS: String(Math.max(1, Math.floor(os.availableParallelism() / jobs))), ...(server && { PB_SERVER: folder(server, '--server') }), ...(fallback && { PB_FALLBACK: fallback }), ...(base && { PB_BASE: base }) };
   console.log(`pbx: ${client} -> ${out}${server ? `, server ${env.PB_SERVER}` : ''}${base ? `, mod of ${base}` : ''}${fallback ? `, fallback client ${fallback}` : ''}, ${jobs} steps at a time`);
   const t0 = Date.now(), rows = [], warnings = [];
   for (const [i, stage] of STAGES.entries()) {
