@@ -7,7 +7,7 @@ A fork of [jgenoss/pb-extract-tools-public](https://github.com/jgenoss/pb-extrac
 
 ## Install
 
-Needs Node.js 22.7 or newer.
+Needs Node.js 22.7 or newer and ffmpeg 6 or newer with libvorbis on `PATH` (or set `FFMPEG` to its path).
 
 ```sh
 git clone https://github.com/kruumy/pb-extract-tools-public pb-extract-tools

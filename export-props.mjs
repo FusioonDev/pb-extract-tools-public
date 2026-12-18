@@ -48,7 +48,8 @@ import { fileURLToPath } from 'node:url';
 import { parsePack, decodeContent, readI3R2Header } from './i3pack/unpack.mjs';
 import { readI3R2, scanI3R2 } from './i3r2/i3r2.mjs';
 import { collectMeshes, meshIndices, readNode, readAttr, mul } from './i3r2/scene.mjs';
-import { readI3IB, decodeI3IB, encodePNG, stem, normPath, checkGLB } from './i3r2/skin-glb.mjs';
+import { readI3IB, decodeI3IB, stem, normPath, checkGLB } from './i3r2/skin-glb.mjs';
+import { encodePNG } from './lib/png.mjs';
 
 const ASSETS = assetPath();
 const MAPS = path.join(ASSETS, 'maps');

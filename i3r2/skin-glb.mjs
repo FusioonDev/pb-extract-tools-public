@@ -1,10 +1,7 @@
-// GLB writer / checker and I3IB texture decoding for the model + animation exporters, pure Node ESM.
-// The I3IB/DXT/PNG code is the same as tools/export-visual.mjs (not exported there, so kept in sync by hand).
+// GLB writer / checker and I3IB texture decoding (PNG: lib/png.mjs) for the model + animation exporters, pure Node ESM.
 
 import fs from 'node:fs';
 import path from 'node:path';
-import zlib from 'node:zlib';
-import { fail } from '../lib/paths.mjs';
 
 // ---- I3IB textures ------------------------------------------------------------------------
 export function readI3IB(d, o, end = d.length) {
@@ -24,7 +21,7 @@ export function readI3IB(d, o, end = d.length) {
     let px = 0;
     for (let m = 0; m < mips; m++) px += Math.max(1, w >> m) * Math.max(1, h >> m);
     bpp = Math.floor((end - data) / px);
-    if (![1, 2, 3, 4].includes(bpp)) bpp = Math.floor((end - data) / (w * h));
+    if (![3, 4].includes(bpp)) bpp = Math.floor((end - data) / (w * h)); // mip count unreliable
     if (![3, 4].includes(bpp)) return { w, h, format, kind: 'unsupported', srcPath, data };
   }
   return { w, h, format, kind, bpp, mips, srcPath, data, off: o };
@@ -89,37 +86,6 @@ export function decodeI3IB(d, t) {
     }
   }
   return out;
-}
-
-// zlib level of the IDAT stream. 9 = the default, the bytes every earlier run wrote. PB_PNG_LEVEL=0-8 is faster for 6 and
-// gives other, slightly bigger bytes: a sha of the PNGs then differs from the default.
-export const PNG_LEVEL = pngLevel();
-function pngLevel() {
-  const v = process.env.PB_PNG_LEVEL;
-  if (v === undefined || v === '') return 9;
-  const n = Number(v);
-  if (!Number.isInteger(n) || n < 0 || n > 9) fail(`PB_PNG_LEVEL must be an integer 0-9, got "${v}"`);
-  return n;
-}
-function pngChunk(type, data) {
-  const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
-  const td = Buffer.concat([Buffer.from(type, 'latin1'), data]);
-  const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32(td)); // node >= 22.2: same CRC-32 as the table version it replaces
-  return Buffer.concat([len, td, crc]);
-}
-export function encodePNG(rgba, w, h, withAlpha) {
-  const ch = withAlpha ? 4 : 3, row = w * ch + 1;
-  const raw = Buffer.alloc(row * h);
-  for (let y = 0; y < h; y++) {
-    raw[y * row] = 0;
-    if (withAlpha) raw.set(rgba.subarray(y * w * 4, (y + 1) * w * 4), y * row + 1); // RGBA row is already the PNG row
-    else for (let x = 0; x < w; x++) for (let k = 0; k < ch; k++) raw[y * row + 1 + x * ch + k] = rgba[(y * w + x) * 4 + k];
-  }
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4);
-  ihdr[8] = 8; ihdr[9] = withAlpha ? 6 : 2;
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', zlib.deflateSync(raw, { level: PNG_LEVEL })), pngChunk('IEND', Buffer.alloc(0))]);
 }
 
 export const normPath = (p) => p.replace(/\\/g, '/').toLowerCase();

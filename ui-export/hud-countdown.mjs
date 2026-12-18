@@ -14,7 +14,8 @@ import { assetPath, clientPath, rel } from '../lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readI3IB, encodePNG } from '../i3r2/skin-glb.mjs';
+import { readI3IB } from '../i3r2/skin-glb.mjs';
+import { encodePNG } from '../lib/png.mjs';
 
 const PACK = clientPath('Pack', 'UI_Ingame.i3Pack');
 const OUT = assetPath('ui', 'hud');

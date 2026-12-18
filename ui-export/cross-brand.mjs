@@ -12,7 +12,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assetPath, clientPath } from '../lib/paths.mjs';
 import { parsePack, carveNamed, decodeContent } from '../i3pack/unpack.mjs';
-import { readI3IB, decodeI3IB, encodePNG } from '../i3r2/skin-glb.mjs';
+import { readI3IB, decodeI3IB } from '../i3r2/skin-glb.mjs';
+import { encodePNG } from '../lib/png.mjs';
 
 const EXE = clientPath('PointBlank.exe');
 const PACK = clientPath('Pack', 'UI_Loading.i3Pack');

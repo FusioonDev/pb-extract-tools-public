@@ -16,6 +16,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { pruneDir } from './lib/mod-json.mjs';
 import { MISSING_INPUT } from './lib/paths.mjs';
+import { ffmpegPath } from './wav-to-ogg.mjs';
 
 const TOOLS = path.dirname(fileURLToPath(import.meta.url));
 const die = (msg) => { console.error(`pbx: ${msg}`); process.exit(2); };
@@ -150,6 +151,7 @@ async function extract() {
   const out = path.resolve(outArg), inClient = path.relative(client, out);
   if (!path.isAbsolute(inClient) && inClient.split(path.sep)[0] !== '..') die(`${out} is inside the client folder, which is only read: choose another out folder`);
   if (fs.existsSync(out) && fs.readdirSync(out).length) die(`${out} is not empty: extract writes into an empty folder`);
+  try { ffmpegPath(); } catch (e) { die(e.message); } // the sound steps need it: fail now, not after the long steps
   const base = mod && folder(mod, '--mod base assets'), fallback = fallbackArg && folder(fallbackArg, '--fallback client');
   // 2: the Cross extract took 145 s at 2 and 187 s at 4 on a 12-core box (the run is bound by writes); each step's own pool gets cores / 2
   const jobs = jobsArg ? Number(jobsArg) : 2;

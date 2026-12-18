@@ -59,4 +59,4 @@ A weapon whose item ID is already taken gets the first free number from 900 up i
 | `skipped: --server not given` | pass `--server <root>` |
 | `FAILED (exit N)` | read the lines starting with `[step]` above the table, then run the step alone with `pbx run` |
 | PFN1 packs are skipped | nothing: some 2017 packs use a format this tool can't decode |
-| ffmpeg is too old or not runnable | run `npm install` again (it downloads its own ffmpeg), or point `FFMPEG` at version 6 or newer |
+| ffmpeg not found or too old | install ffmpeg 6 or newer so `ffmpeg -version` works in a new terminal, or point `FFMPEG` at it |

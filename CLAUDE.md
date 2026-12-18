@@ -6,7 +6,7 @@
 
 - `pbx.mjs`: the CLI. `STAGES` is the pipeline: stages run in order, the steps of a stage side by side.
 - `export-*.mjs`, `match-data.mjs`, `ui-export/`, `camera/`, `bloodtex/`, `wav-to-ogg.mjs`: the steps.
-- `lib/paths.mjs`: every client, output and server path. `lib/pef.mjs`: the client's PEF tables. `lib/server.mjs`: server data.
+- `lib/paths.mjs`: every client, output and server path. `lib/pef.mjs`: the client's PEF tables. `lib/server.mjs`: server data. `lib/png.mjs`: the PNG encoder / decoder.
 - `i3pack/`, `i3r2/`, `iia2/`, `i3gui/`, `pef/`: readers for the i3Engine formats. `re/`: reverse-engineering scripts.
 
 ## Rules

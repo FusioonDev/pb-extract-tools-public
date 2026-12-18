@@ -2,14 +2,13 @@
 // Usage: node wav-to-ogg.mjs [dir=out] [--force]
 // Every exporter that writes wavs calls convertWavs(dir) at its end, so there is nothing to run by hand.
 // The command line runs the encodes PB_JOBS at a time (default min(4, cores)); the exporters' convertWavs stays serial (sync).
-// ffmpeg: FFMPEG env > the ffmpeg-static devDependency > PATH. Needs >= 6 with libvorbis (the 2018 build padded the last Vorbis block:
+// ffmpeg: FFMPEG env > PATH (the user installs it, as for the web app's renders). Needs >= 6 with libvorbis (the 2018 build padded the last Vorbis block:
 // +295..630 samples, a gap at ambient loop seams; 6.x writes the exact final granule); older builds are refused.
 // Idempotent: skips a wav whose twin is newer.
 // -q:a 5 keeps the source rate/channels (~160 kbps stereo, ~90 mono). Vorbis has no encoder delay / pre-skip, so the decoded clip
 // has the wav's exact length and onset. A few exported "wav"s are really Ogg already: copied as is.
 import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -17,16 +16,20 @@ import { promisify } from "node:util";
 import { assetPath } from './lib/paths.mjs';
 const execFileP = promisify(execFile);
 let cached;
-/** FFMPEG env > ffmpeg-static > PATH; throws when the binary is < 6 */
+const FFMPEG_HELP = "install ffmpeg 6 or newer with libvorbis so `ffmpeg -version` works in a new terminal, or set FFMPEG to its path";
+/** FFMPEG env > PATH; throws when it is missing, older than 6 or has no libvorbis */
 export function ffmpegPath() {
   if (cached) return cached;
-  let bin = process.env.FFMPEG;
-  if (!bin) { try { bin = createRequire(import.meta.url)("ffmpeg-static"); } catch { /* not installed */ } }
-  bin ||= "ffmpeg";
-  let major;
-  try { major = Number(/version n?(\d+)/.exec(execFileSync(bin, ["-version"], { encoding: "utf8" }))?.[1]); }
-  catch { throw new Error(`ffmpeg not runnable (${bin}): run npm install (ffmpeg-static) or set FFMPEG`); }
-  if (!(major >= 6)) throw new Error(`ffmpeg at ${bin} is too old (major ${major}, need >= 6: older builds pad the last Vorbis block and open a gap at loop seams): run npm install (ffmpeg-static) or set FFMPEG`);
+  const bin = process.env.FFMPEG || "ffmpeg";
+  let major, encoders;
+  try {
+    // "version N-118000-g…" = a build of the development branch: newer than any release
+    const m = /version (N-)?n?(\d+)/.exec(execFileSync(bin, ["-version"], { encoding: "utf8" }));
+    major = m?.[1] ? Infinity : Number(m?.[2]);
+    encoders = execFileSync(bin, ["-hide_banner", "-encoders"], { encoding: "utf8" });
+  } catch { throw new Error(`ffmpeg not found (${bin}): ${FFMPEG_HELP}`); }
+  if (!(major >= 6)) throw new Error(`ffmpeg at ${bin} is too old (major ${major}, need >= 6: older builds pad the last Vorbis block and open a gap at loop seams): ${FFMPEG_HELP}`);
+  if (!/\blibvorbis\b/.test(encoders)) throw new Error(`ffmpeg at ${bin} has no libvorbis encoder: ${FFMPEG_HELP}`);
   return (cached = bin);
 }
 

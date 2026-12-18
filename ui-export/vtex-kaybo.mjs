@@ -196,7 +196,8 @@ export function cropImage(img, u, v, w, h) {
 }
 
 async function exportIcons({ dry = false, check = false } = {}) {
-  const { OUT, encodePNG, decodePNG, writeJSON } = await import('./lib.mjs');
+  const { OUT, writeJSON } = await import('./lib.mjs');
+  const { encodePNG, decodePNG } = await import('../lib/png.mjs');
   const T = JSON.parse(fs.readFileSync(path.join(OUT, 'templates', 'kaybo.json'), 'utf8')).templates;
   const jobs = weaponIconJobs(pef('Weapon'));
   const imgCache = new Map();
@@ -260,7 +261,7 @@ async function exportIcons({ dry = false, check = false } = {}) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   if (args[0] === '--icons') { await exportIcons({ dry: args.includes('--dry'), check: args.includes('--check') }); process.exit(0); }
-  const { encodePNG } = await import('./lib.mjs');
+  const { encodePNG } = await import('../lib/png.mjs');
   let out = null; const oi = args.indexOf('--png'); if (oi >= 0) { out = args[oi + 1]; args.splice(oi, 2); }
   const list = args[0] === '--list'; if (list) args.shift();
   const root = ROOTS[args[0]] ? args.shift() : 'UIRe';

@@ -35,7 +35,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parsePack, decodeContent } from '../i3pack/unpack.mjs';
 import { parsePef, toJSON } from '../pef/pef2json.mjs';
-import { OUT, vtexIndex, encodePNG, writeJSON } from './lib.mjs';
+import { OUT, vtexIndex, writeJSON } from './lib.mjs';
+import { encodePNG } from '../lib/png.mjs';
 import { decodeVTexImage } from './vtex-crypt.mjs';
 
 const ICONS = path.join(OUT, 'icons');

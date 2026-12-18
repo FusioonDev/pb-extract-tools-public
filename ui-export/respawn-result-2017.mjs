@@ -19,7 +19,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readGuiSets } from '../i3gui/i3gui.mjs';
 import { parsePack, carveNamed, decodeContent } from '../i3pack/unpack.mjs';
-import { readI3IB, decodeI3IB, encodePNG } from '../i3r2/skin-glb.mjs';
+import { readI3IB, decodeI3IB } from '../i3r2/skin-glb.mjs';
+import { encodePNG } from '../lib/png.mjs';
 
 const PACKS = clientPath('Pack');
 const OUT = assetPath('ui', 'hud', 'respawn');

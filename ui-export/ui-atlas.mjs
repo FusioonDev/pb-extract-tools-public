@@ -24,7 +24,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { OUT, VERSIONS, rel, vtexIndex, decodeVTexPlain, encodePNG, writeJSON } from './lib.mjs';
+import { OUT, VERSIONS, rel, vtexIndex, decodeVTexPlain, writeJSON } from './lib.mjs';
+import { encodePNG } from '../lib/png.mjs';
 import { loadKayboImage, rootOf } from './vtex-kaybo.mjs';
 import { clientPath } from '../lib/paths.mjs';
 

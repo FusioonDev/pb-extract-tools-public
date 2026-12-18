@@ -34,34 +34,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanI3R2 } from './i3r2/i3r2.mjs';
 import { collectMeshes, meshIndices } from './i3r2/scene.mjs';
-// decodeI3IB and encodePNG: shared with the model exporters (i3r2/skin-glb.mjs), same bytes
-import { decodeI3IB, encodePNG } from './i3r2/skin-glb.mjs';
+import { readI3IB, decodeI3IB } from './i3r2/skin-glb.mjs';
+import { encodePNG } from './lib/png.mjs';
 
 
 // ---- I3IB textures ------------------------------------------------------------------------
-function readI3IB(d, o, end = d.length) {
-  if (d.toString('latin1', o, o + 4) !== 'I3IB') return null;
-  const w = d.readUInt16LE(o + 6), h = d.readUInt16LE(o + 8), format = d.readUInt32LE(o + 10);
-  const mips = d.readUInt16LE(o + 24) || 1, pathLen = d.readUInt16LE(o + 26);
-  if (!w || !h || w > 8192 || h > 8192 || pathLen > 512) return null;
-  const srcPath = d.toString('latin1', o + 60, o + 60 + pathLen);
-  const data = o + 60 + pathLen;
-  const f = format & 0xfff;
-  let kind, bpp = 0;
-  if (f === 0x680 || f === 0x681) kind = 'dxt1';
-  else if (f === 0x602 || f === 0x603) kind = 'dxt3';
-  else if (f === 0x604 || f === 0x605) kind = 'dxt5';
-  else {
-    kind = 'raw';
-    let px = 0;
-    for (let m = 0; m < mips; m++) px += Math.max(1, w >> m) * Math.max(1, h >> m);
-    bpp = Math.floor((end - data) / px);
-    if (![1, 2, 3, 4].includes(bpp)) bpp = Math.floor((end - data) / (w * h)); // mip count unreliable
-    if (![3, 4].includes(bpp)) return { w, h, format, kind: 'unsupported', srcPath, data };
-  }
-  return { w, h, format, kind, bpp, mips, srcPath, data, off: o };
-}
-
 // hasAlpha (min alpha of mip 0 < 250) without decoding colours: same answer as decodeI3IB, ~100x faster.
 export function hasAlphaFast(d, t) {
   const bw = Math.max(1, (t.w + 3) >> 2), bh = Math.max(1, (t.h + 3) >> 2);

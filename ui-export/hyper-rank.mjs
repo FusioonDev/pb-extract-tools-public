@@ -13,7 +13,8 @@
 import { clientPath } from '../lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { OUT, encodePNG, parseTemplateObjects, resolveTemplate, writeJSON } from './lib.mjs';
+import { OUT, parseTemplateObjects, resolveTemplate, writeJSON } from './lib.mjs';
+import { encodePNG } from '../lib/png.mjs';
 import { parsePack, decodeContent } from '../i3pack/unpack.mjs';
 import { decodeVTexImage } from './vtex-crypt.mjs';
 

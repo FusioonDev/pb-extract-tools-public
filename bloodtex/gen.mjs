@@ -12,7 +12,7 @@ import { assetPath } from '../lib/paths.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import sharp from 'sharp';
+import { encodePNG } from '../lib/png.mjs';
 
 const args = process.argv.slice(2);
 const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
@@ -358,27 +358,93 @@ const GEN = { dir: genDir, drip: genDrip, drops: genDrops };
 /** stain box [u0, u1, v0, v1] of each kind (texture units, v down): the part of the square that holds the blood */
 const BOX = { dir: [0.22, 0.64, 0.32, 0.7], drip: [0.33, 0.66, 0.12, 0.77], drops: [0.2, 0.82, 0.1, 0.8] };
 
+// ---------------------------------------------------------------- sheet layout
+// Images here are { w, h, px: Float32Array premultiplied RGBA 0..1 }, so resampling never darkens the edges.
+const img = (w, h) => ({ w, h, px: new Float32Array(w * h * 4) });
+function fromStraight(buf, w, h) {
+  const m = img(w, h);
+  for (let i = 0; i < w * h; i++) { const a = buf[i * 4 + 3] / 255; for (let k = 0; k < 3; k++) m.px[i * 4 + k] = buf[i * 4 + k] / 255 * a; m.px[i * 4 + 3] = a; }
+  return m;
+}
+function crop(m, x0, y0, w, h) {
+  const r = img(w, h);
+  for (let y = 0; y < h; y++) r.px.set(m.px.subarray(((y0 + y) * m.w + x0) * 4, ((y0 + y) * m.w + x0 + w) * 4), y * w * 4);
+  return r;
+}
+/** 90 degrees counter-clockwise: the right edge becomes the top */
+function rotCCW(m) {
+  const r = img(m.h, m.w);
+  for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) {
+    const s = (x * m.w + (m.w - 1 - y)) * 4, d = (y * r.w + x) * 4;
+    for (let k = 0; k < 4; k++) r.px[d + k] = m.px[s + k];
+  }
+  return r;
+}
+/** area-weighted resample: each target texel averages the source area it covers; bilinear when enlarging (a small --size) */
+function resize(m, w, h) {
+  const r = img(w, h), sx = m.w / w, sy = m.h / h;
+  if (sx < 1 && sy < 1) {
+    const at = (u, v, k) => m.px[(Math.min(m.h - 1, Math.max(0, v)) * m.w + Math.min(m.w - 1, Math.max(0, u))) * 4 + k];
+    for (let y = 0; y < h; y++) {
+      const fy = (y + 0.5) * sy - 0.5, v = Math.floor(fy), ty = fy - v;
+      for (let x = 0; x < w; x++) {
+        const fx = (x + 0.5) * sx - 0.5, u = Math.floor(fx), tx = fx - u, d = (y * w + x) * 4;
+        for (let k = 0; k < 4; k++) r.px[d + k] = (at(u, v, k) * (1 - tx) + at(u + 1, v, k) * tx) * (1 - ty) + (at(u, v + 1, k) * (1 - tx) + at(u + 1, v + 1, k) * tx) * ty;
+      }
+    }
+    return r;
+  }
+  for (let y = 0; y < h; y++) {
+    const ya = y * sy, yb = ya + sy;
+    for (let x = 0; x < w; x++) {
+      const xa = x * sx, xb = xa + sx, d = (y * w + x) * 4;
+      for (let v = Math.floor(ya); v < Math.min(m.h, Math.ceil(yb)); v++) {
+        const wy = Math.min(yb, v + 1) - Math.max(ya, v);
+        for (let u = Math.floor(xa); u < Math.min(m.w, Math.ceil(xb)); u++) {
+          const wt = wy * (Math.min(xb, u + 1) - Math.max(xa, u)), s = (v * m.w + u) * 4;
+          for (let k = 0; k < 4; k++) r.px[d + k] += m.px[s + k] * wt;
+        }
+      }
+      for (let k = 0; k < 4; k++) r.px[d + k] /= sx * sy;
+    }
+  }
+  return r;
+}
+/** straight-alpha RGBA bytes; fully transparent texels keep the rim colour (see shade()) */
+function toStraight(m) {
+  const out = Buffer.alloc(m.w * m.h * 4);
+  for (let i = 0; i < m.w * m.h; i++) {
+    const a = m.px[i * 4 + 3], o = i * 4, a8 = Math.round(Math.min(1, a) * 255);
+    if (a8) for (let k = 0; k < 3; k++) out[o + k] = Math.round(Math.min(1, m.px[o + k] / a) * 255);
+    else { out[o] = C_RIM[0]; out[o + 1] = C_RIM[1]; out[o + 2] = C_RIM[2]; }
+    out[o + 3] = a8;
+  }
+  return out;
+}
+
 const src = {};
 for (const s of SET) {
   const rng = makeRng(s.seed), cv = makeCanvas(s.seed);
   GEN[s.kind](cv, rng);
-  src[s.id] = { kind: s.kind, img: sharp(shade(cv), { raw: { width: OUT, height: OUT, channels: 4 } }) };
+  src[s.id] = { kind: s.kind, img: fromStraight(shade(cv), OUT, OUT) };
 }
 
 /** wider box of a 'dir' splat, used for the tall cells (spray rotated to point up) */
 const BOX_UP = [0.2, 0.98, 0.3, 0.7];
-/** the stain box of source `id`, fitted (contain, no distortion) and centred into a w x h cell; up = spray rotated to point up (core at the bottom) */
-async function cell(id, w, h, up) {
-  const { kind, img } = src[id], [u0, u1, v0, v1] = up ? BOX_UP : BOX[kind];
-  let p = img.clone().extract({ left: Math.round(u0 * OUT), top: Math.round(v0 * OUT), width: Math.round((u1 - u0) * OUT), height: Math.round((v1 - v0) * OUT) });
-  if (up) p = p.rotate(-90);
-  return p.resize(w, h, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
+/** the stain box of source `id`, fitted (contain, no distortion) and centred into a w x h cell at (x, y) of sheet; up = spray rotated to point up (core at the bottom) */
+function cell(sheet, id, x, y, w, h, up) {
+  const { kind, img: m } = src[id], [u0, u1, v0, v1] = up ? BOX_UP : BOX[kind];
+  let p = crop(m, Math.round(u0 * OUT), Math.round(v0 * OUT), Math.round((u1 - u0) * OUT), Math.round((v1 - v0) * OUT));
+  if (up) p = rotCCW(p);
+  const k = Math.min(w / p.w, h / p.h), rw = Math.round(p.w * k), rh = Math.round(p.h * k);
+  p = resize(p, rw, rh);
+  const ox = x + ((w - rw) >> 1), oy = y + ((h - rh) >> 1);
+  for (let j = 0; j < rh; j++) sheet.px.set(p.px.subarray(j * rw * 4, (j + 1) * rw * 4), ((oy + j) * sheet.w + ox) * 4);
 }
-async function sheet(file, size, cells) {
-  const comp = [];
-  for (const [id, x, y, w, h, up] of cells) comp.push({ input: await cell(id, w, h, up), left: x, top: y });
-  const buf = await sharp({ create: { width: size, height: size, channels: 4, background: { r: 58, g: 5, b: 8, alpha: 0 } } })
-    .composite(comp).png({ compressionLevel: 9 }).toBuffer();
+function sheet(file, size, cells) {
+  const m = img(size, size);
+  for (const [id, x, y, w, h, up] of cells) cell(m, id, x, y, w, h, up);
+  const buf = encodePNG(toStraight(m), size, size);
   writeFileSync(join(OUT_DIR, file), buf);
   console.log(`${file}  ${size}x${size}  ${(buf.length / 1024).toFixed(1)} KB`);
 }
@@ -389,11 +455,11 @@ const K = 3;
 const q = 64 * K, t = 128 * K; // square cell, tall cell (64x128 original)
 // tex_blood_2 (256x256 original): Fracture = 64x64 cells of the top row; Vertical1 = tall cells: frame 3 = col 3 top,
 // frames 4-6 = bottom half cols 0-2. Tall cells: core at the bottom, spray up (as the original).
-await sheet('tex_blood_2.png', 256 * K, [
+sheet('tex_blood_2.png', 256 * K, [
   ['dir1', 0, 0, q, q], ['dir2', q, 0, q, q], ['drops1', 2 * q, 0, q, q],
   ['dir3', 0, q, q, q], ['dir4', q, q, q, q], ['drops2', 2 * q, q, q, q],
   ['dir1', 3 * q, 0, q, t, true],
   ['dir2', 0, 2 * q, q, t, true], ['dir3', q, 2 * q, q, t, true], ['dir4', 2 * q, 2 * q, q, t, true], ['dir1', 3 * q, 2 * q, q, t, true],
 ]);
 // tex_blood_1 (128x128 original): Vertical2 = 2 tall cells (frames 0-1)
-await sheet('tex_blood_1.png', 128 * K, [['dir3', 0, 0, q, t, true], ['dir4', q, 0, q, t, true]]);
+sheet('tex_blood_1.png', 128 * K, [['dir3', 0, 0, q, t, true], ['dir4', q, 0, q, t, true]]);

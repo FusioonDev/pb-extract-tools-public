@@ -14,7 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { parsePack } from './i3pack/unpack.mjs';
 import { scanI3R2 } from './i3r2/i3r2.mjs';
 import { collectMeshes, meshIndices, readAttr } from './i3r2/scene.mjs';
-import { GLB, readI3IB, decodeI3IB, encodePNG, stem, checkGLB } from './i3r2/skin-glb.mjs';
+import { GLB, readI3IB, decodeI3IB, stem, checkGLB } from './i3r2/skin-glb.mjs';
+import { encodePNG } from './lib/png.mjs';
 
 const PACKS = clientPath('Pack');
 const OUT = assetPath('weapons', 'fx', 'mesh');

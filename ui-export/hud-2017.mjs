@@ -28,7 +28,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parsePack, decodeContent } from '../i3pack/unpack.mjs';
-import { readI3IB, decodeI3IB, encodePNG, readGLB } from '../i3r2/skin-glb.mjs';
+import { readI3IB, decodeI3IB, readGLB } from '../i3r2/skin-glb.mjs';
+import { encodePNG } from '../lib/png.mjs';
 
 const PACK = clientPath('Pack');
 const OUT = assetPath('ui', 'hud');

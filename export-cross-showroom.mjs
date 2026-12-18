@@ -30,7 +30,8 @@ import { fileURLToPath } from 'node:url';
 import { parsePack, carveNamed, decodeContent } from './i3pack/unpack.mjs';
 import { readI3R2 } from './i3r2/i3r2.mjs';
 import { collectMeshes, meshIndices, readNode, mul } from './i3r2/scene.mjs';
-import { GLB, checkGLB, readI3IB, decodeI3IB, encodePNG, stem } from './i3r2/skin-glb.mjs';
+import { GLB, checkGLB, readI3IB, decodeI3IB, stem } from './i3r2/skin-glb.mjs';
+import { encodePNG } from './lib/png.mjs';
 
 const PACK = clientPath('Pack', 'UI_Showroom.i3Pack');
 const OUT = assetPath('ui', 'cross', 'showroom');

@@ -28,10 +28,11 @@ import { assetPath, clientPath, packFile } from './lib/paths.mjs';
 import { crossWeaponPef, crossWeaponBlocks } from './lib/cross-weapons.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { parsePack, decodeContent } from './i3pack/unpack.mjs';
 import { readI3R2 } from './i3r2/i3r2.mjs';
+import { readI3IB, decodeI3IB } from './i3r2/skin-glb.mjs';
+import { encodePNG } from './lib/png.mjs';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
@@ -63,105 +64,12 @@ function loadPackAt(dir, name) {
   return files;
 }
 
-// ---- I3IB -> PNG (same decoder as export-visual.mjs) -----------------------------------------------------------
-function readI3IB(d) {
-  if (d.toString('latin1', 0, 4) !== 'I3IB') return null;
-  const w = d.readUInt16LE(6), h = d.readUInt16LE(8), format = d.readUInt32LE(10);
-  const mips = d.readUInt16LE(24) || 1, pathLen = d.readUInt16LE(26);
-  const data = 60 + pathLen, f = format & 0xfff;
-  let kind, bpp = 0;
-  if (f === 0x680 || f === 0x681) kind = 'dxt1';
-  else if (f === 0x602 || f === 0x603) kind = 'dxt3';
-  else if (f === 0x604 || f === 0x605) kind = 'dxt5';
-  else {
-    kind = 'raw';
-    let px = 0;
-    for (let m = 0; m < mips; m++) px += Math.max(1, w >> m) * Math.max(1, h >> m);
-    bpp = Math.floor((d.length - data) / px);
-    if (![3, 4].includes(bpp)) bpp = Math.floor((d.length - data) / (w * h));
-    if (![3, 4].includes(bpp)) return null;
-  }
-  return { w, h, kind, bpp, data };
-}
-const c565 = (c) => [((c >> 11) & 31) * 255 / 31, ((c >> 5) & 63) * 255 / 63, (c & 31) * 255 / 31];
-function decodeI3IB(d, t) {
-  const { w, h } = t;
-  const out = Buffer.alloc(w * h * 4);
-  if (t.kind === 'raw') {
-    for (let i = 0; i < w * h; i++) {
-      const s = t.data + i * t.bpp;
-      out[i * 4] = d[s + 2]; out[i * 4 + 1] = d[s + 1]; out[i * 4 + 2] = d[s];
-      out[i * 4 + 3] = t.bpp === 4 ? d[s + 3] : 255;
-    }
-    return out;
-  }
-  const bw = Math.max(1, (w + 3) >> 2), bh = Math.max(1, (h + 3) >> 2), bsz = t.kind === 'dxt1' ? 8 : 16;
-  const pal = new Array(4), alpha = new Array(16), av = new Array(8);
-  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
-    let b = t.data + (by * bw + bx) * bsz;
-    if (t.kind === 'dxt3') {
-      for (let i = 0; i < 16; i++) alpha[i] = ((d[b + (i >> 1)] >> ((i & 1) * 4)) & 15) * 17;
-      b += 8;
-    } else if (t.kind === 'dxt5') {
-      const a0 = d[b], a1 = d[b + 1];
-      av[0] = a0; av[1] = a1;
-      if (a0 > a1) for (let i = 1; i < 7; i++) av[i + 1] = ((7 - i) * a0 + i * a1) / 7;
-      else { for (let i = 1; i < 5; i++) av[i + 1] = ((5 - i) * a0 + i * a1) / 5; av[6] = 0; av[7] = 255; }
-      let bits = 0n;
-      for (let i = 0; i < 6; i++) bits |= BigInt(d[b + 2 + i]) << BigInt(8 * i);
-      for (let i = 0; i < 16; i++) alpha[i] = av[Number((bits >> BigInt(3 * i)) & 7n)];
-      b += 8;
-    }
-    const c0 = d.readUInt16LE(b), c1 = d.readUInt16LE(b + 2), p0 = c565(c0), p1 = c565(c1);
-    pal[0] = [...p0, 255]; pal[1] = [...p1, 255];
-    if (c0 > c1 || t.kind !== 'dxt1') {
-      pal[2] = [0, 1, 2].map((k) => (2 * p0[k] + p1[k]) / 3).concat(255);
-      pal[3] = [0, 1, 2].map((k) => (p0[k] + 2 * p1[k]) / 3).concat(255);
-    } else {
-      pal[2] = [0, 1, 2].map((k) => (p0[k] + p1[k]) / 2).concat(255);
-      pal[3] = [0, 0, 0, 0];
-    }
-    const idx = d.readUInt32LE(b + 4);
-    for (let i = 0; i < 16; i++) {
-      const x = bx * 4 + (i & 3), y = by * 4 + (i >> 2);
-      if (x >= w || y >= h) continue;
-      const c = pal[(idx >>> (2 * i)) & 3], o = (y * w + x) * 4;
-      out[o] = c[0]; out[o + 1] = c[1]; out[o + 2] = c[2];
-      out[o + 3] = t.kind === 'dxt1' ? c[3] : alpha[i];
-    }
-  }
-  return out;
-}
-const CRC_TABLE = new Uint32Array(256).map((_, n) => {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  return c >>> 0;
-});
-function crc32(buf) {
-  let c = 0xffffffff;
-  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-function pngChunk(type, data) {
-  const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
-  const td = Buffer.concat([Buffer.from(type, 'latin1'), data]);
-  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td));
-  return Buffer.concat([len, td, crc]);
-}
-function encodePNG(rgba, w, h) {
-  const row = w * 4 + 1, raw = Buffer.alloc(row * h);
-  for (let y = 0; y < h; y++) rgba.copy(raw, y * row + 1, y * w * 4, (y + 1) * w * 4);
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', zlib.deflateSync(raw, { level: 9 })), pngChunk('IEND', Buffer.alloc(0))]);
-}
 const written = new Map(); // key -> {file, w, h}
 function writeTexture(buf, dir, name) {
   const key = `${dir}/${name}`;
   if (written.has(key)) return written.get(key);
-  const t = readI3IB(buf);
-  if (!t) { written.set(key, null); return null; }
+  const t = readI3IB(buf, 0);
+  if (!t || t.kind === 'unsupported') { written.set(key, null); return null; }
   fs.mkdirSync(path.join(OUT, dir), { recursive: true });
   const file = `${dir}/${name}.png`;
   fs.writeFileSync(path.join(OUT, file), encodePNG(decodeI3IB(buf, t), t.w, t.h));
@@ -449,6 +357,6 @@ export async function main() {
   if (missingFx.length) console.log('  missing effects:', missingFx.join(', '));
 }
 
-export { loadPack, readI3IB, decodeI3IB, encodePNG, parseEffect, parseFxList };
+export { loadPack, parseEffect, parseFxList };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

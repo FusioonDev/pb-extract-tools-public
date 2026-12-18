@@ -25,7 +25,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import zlib from 'node:zlib';
+import { encodePNG } from '../lib/png.mjs';
 
 export const HEADER = 2048, TILE = 128, TILE_BYTES = TILE * TILE * 4, ROW = TILE * 4;
 
@@ -177,17 +177,6 @@ export function decodeVTexImage(buf) {
   let plain = buf, key = null, score = null;
   if (hd.encrypted) { ({ K: key, score } = recoverKey(buf)); plain = decrypt(buf, key); }
   return { ...toRGBA(plain), exact: true, key: key?.toString('hex') ?? null, score };
-}
-
-// ---- PNG ----------------------------------------------------------------------------------------
-const CRC = new Int32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
-const crc32 = (b) => { let c = -1; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; };
-const chunk = (t, data) => { const l = Buffer.alloc(4), c = Buffer.alloc(4), td = Buffer.concat([Buffer.from(t, 'latin1'), data]); l.writeUInt32BE(data.length); c.writeUInt32BE(crc32(td)); return Buffer.concat([l, td, c]); };
-export function encodePNG(rgba, w, h) {
-  const row = w * 4 + 1, raw = Buffer.alloc(row * h);
-  for (let y = 0; y < h; y++) rgba.copy(raw, y * row + 1, y * w * 4, (y + 1) * w * 4);
-  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
 }
 
 /** Known-plaintext check: per-tile count of bytes that decrypt(enc) gets wrong vs plain. */
