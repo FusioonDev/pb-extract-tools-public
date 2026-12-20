@@ -96,6 +96,47 @@ export function readAnimPack(file) { // file: path, or a Buffer holding the APF 
   return { file, magic, entries, clip: (i) => readClip(entries[i]), find: (re) => entries.map((e, i) => [e, i]).filter(([e]) => re.test(e.path)).map(([, i]) => i) };
 }
 
+// i3TransformSequence (an I3R2 object, the unpacked form of a track: model .i3s and object .i3a files): u8 nameLen, name,
+// u8[6] (byte 2 = the track flags above), f32 frameInterval (0 = explicit times), u32 keyCount, u32 0, f32 duration, then the
+// present channels in order T[nT] vec3, R[nR] quat xyzw, S[nS] vec3, time[n], each f32. Every sequence of the Cross packs
+// (46k, maps and objects) ends exactly at its object's end with this layout.
+export function readTransformSequence(d, o) {
+  const nl = d[o.off], name = d.toString('latin1', o.off + 1, o.off + 1 + nl), q = o.off + 1 + nl;
+  const flags = d[q + 2], dt = d.readFloatLE(q + 6), n = d.readUInt32LE(q + 10), duration = d.readFloatLE(q + 18);
+  let p = q + 22;
+  const read = (count, w) => { const a = []; for (let k = 0; k < count; k++, p += w * 4) a.push(Array.from({ length: w }, (_, c) => d.readFloatLE(p + c * 4))); return a; };
+  const T = flags & 1 ? read(flags & 0x10 ? 1 : n, 3) : null, R = flags & 2 ? read(flags & 0x20 ? 1 : n, 4) : null;
+  const S = flags & 4 ? read(flags & 0x40 ? 1 : n, 3) : null;
+  const step = dt > 0 ? dt : n > 1 ? duration / (n - 1) : 0; // no frameInterval and no times: the keys span the duration
+  const times = flags & 8 ? read(n, 1).map((t) => t[0]) : Array.from({ length: n }, (_, i) => i * step);
+  if (p !== o.off + o.size) throw new Error(`i3TransformSequence ${JSON.stringify(name)}: parsed to ${p - o.off} of ${o.size} bytes (flags ${flags.toString(16)})`);
+  return { bone: name, flags, times, T, R, S, duration };
+}
+
+// i3Animation: u8 nameLen, name (the source .i3a path, empty in model files), u32 count, count x { u32 i3TransformSequence id,
+// char bone[32] }. Returns the clips of an I3R2 block: { name, duration, tracks, skipped } with each track named by its bone
+// (the sequence's own name when bone[32] is empty or cut short); keyless or unreadable tracks go to skipped.
+export function readI3Animations(d, file) {
+  const out = [];
+  for (const o of file.objects) {
+    if (o.ext || o.cls !== 'i3Animation') continue;
+    const nl = d[o.off], name = d.toString('latin1', o.off + 1, o.off + 1 + nl);
+    let p = o.off + 1 + nl;
+    const count = d.readUInt32LE(p), tracks = [], skipped = [];
+    p += 4;
+    for (let i = 0; i < count; i++, p += 36) {
+      const seq = file.byId.get(d.readUInt32LE(p)), bone = d.toString('latin1', p + 4, p + 36).replace(/\0.*$/s, '');
+      if (seq?.cls !== 'i3TransformSequence' || seq.ext) { skipped.push(`${bone || i}: not a sequence`); continue; }
+      let t;
+      try { t = readTransformSequence(d, seq); } catch (e) { skipped.push(`${bone || i}: ${e.message}`); continue; }
+      if (!t.times.length) { skipped.push(`${bone || t.bone}: no keys`); continue; }
+      tracks.push({ ...t, bone: !bone || (bone.length >= 31 && t.bone.startsWith(bone)) ? t.bone : bone });
+    }
+    out.push({ name, duration: Math.max(0, ...tracks.map((t) => t.duration)), tracks, skipped });
+  }
+  return out;
+}
+
 // Sample a track (linear T, nlerp/slerp R) at time t; returns { T, R } (either may be null).
 export function sampleTrack(tr, t) {
   const n = tr.times.length;

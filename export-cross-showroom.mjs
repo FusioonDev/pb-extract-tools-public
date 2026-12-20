@@ -31,6 +31,7 @@ import { parsePack, carveNamed, decodeContent } from './i3pack/unpack.mjs';
 import { readI3R2 } from './i3r2/i3r2.mjs';
 import { collectMeshes, meshIndices, readNode, mul } from './i3r2/scene.mjs';
 import { GLB, checkGLB, readI3IB, decodeI3IB, stem } from './i3r2/skin-glb.mjs';
+import { readTransformSequence } from './i3r2/skin-anim.mjs';
 import { encodePNG } from './lib/png.mjs';
 
 const PACK = clientPath('Pack', 'UI_Showroom.i3Pack');
@@ -207,17 +208,14 @@ function readCamera(f, log) {
   const camObj = file.objects.find((o) => o.cls === 'i3Camera');
   const cn = readNode(d, camObj); // u32 mode, u32 ?, f32 fov, f32 near, f32 far, f32 w, f32 h (Camera_Idle: 8 0 0.7854 1 1000 640 480)
   const fov = d.readFloatLE(cn.end + 8), near = d.readFloatLE(cn.end + 12), far = d.readFloatLE(cn.end + 16);
-  // i3TransformSequence: name, 6 flag bytes, u32 0, u32 keyCount, u32 0, f32 duration, T[n] vec3, R[n] quat, S[n] vec3, time[n]
-  const seq = file.objects.find((o) => o.cls === 'i3TransformSequence');
-  const nl = d[seq.off], q = seq.off + 1 + nl + 6, n = d.readUInt32LE(q + 4), duration = d.readFloatLE(q + 12), base = q + 16;
-  if (base + n * 44 !== seq.off + seq.size) throw new Error(`${f.name}: sequence size ${seq.size} != ${n} keys`);
-  const fl = (i) => d.readFloatLE(base + i * 4);
+  const seq = readTransformSequence(d, file.objects.find((o) => o.cls === 'i3TransformSequence'));
+  if ((seq.flags & 0x7f) !== 0x0f) throw new Error(`${f.name}: sequence flags ${seq.flags.toString(16)}, want per-key T R S + times`);
+  const n = seq.times.length, duration = seq.duration;
   const keys = [];
   for (let k = 0; k < n; k++) {
-    const T = [0, 1, 2].map((c) => fl(k * 3 + c)), R = [0, 1, 2, 3].map((c) => fl(n * 3 + k * 4 + c)), S = [0, 1, 2].map((c) => fl(n * 7 + k * 3 + c));
-    const r = rowMat3(R);
+    const T = seq.T[k], S = seq.S[k], r = rowMat3(seq.R[k]);
     const L = [r[0] * S[0], r[1] * S[0], r[2] * S[0], 0, r[3] * S[1], r[4] * S[1], r[5] * S[1], 0, r[6] * S[2], r[7] * S[2], r[8] * S[2], 0, T[0], T[1], T[2], 1];
-    keys.push({ t: r5(fl(n * 10 + k)), m: mul(L, A).map(r5) });
+    keys.push({ t: r5(seq.times[k]), m: mul(L, A).map(r5) });
   }
   const w = keys[0].m, look = [-w[8], -w[9], -w[10]].map((v) => +v.toFixed(3));
   log(`  ${f.name}: ${n} keys, ${duration.toFixed(3)} s, first pos ${[w[12], w[13], w[14]].map((v) => v.toFixed(3))} look ${look}, last pos ${keys[n - 1].m.slice(12, 15).map((v) => v.toFixed(3))}`);

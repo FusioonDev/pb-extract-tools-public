@@ -38,6 +38,9 @@
 //   Boxes are baked through the AxisRotate chain into { center, quat, half } (three.js object space).
 //   Other shapes (type 38 convex = cooked CVXM, not decoded) -> collision.kind "visual" [RECRIADO]: the runtime
 //   uses the visual triangles as the collider.
+//   Animations -> GLB clips (exportModel): the model's own i3Animation as 'idle' (def.animated: the map loops it), then the
+//   .i3a clips of the object (objectClips: the ones its i3Obj plays, and same-folder clips that fit its bones), by name
+//   (def.clips). Bones are gltf nodes above the meshes; a clip that moves no mesh (skinned models) is left out.
 
 import { SERVER, assetPath, clientPath } from './lib/paths.mjs';
 import { mapStructure } from './lib/server.mjs';
@@ -49,6 +52,7 @@ import { parsePack, decodeContent, readI3R2Header } from './i3pack/unpack.mjs';
 import { readI3R2, scanI3R2 } from './i3r2/i3r2.mjs';
 import { collectMeshes, meshIndices, readNode, readAttr, mul } from './i3r2/scene.mjs';
 import { readI3IB, decodeI3IB, stem, normPath, checkGLB } from './i3r2/skin-glb.mjs';
+import { readI3Animations } from './i3r2/skin-anim.mjs';
 import { encodePNG } from './lib/png.mjs';
 
 const ASSETS = assetPath();
@@ -195,9 +199,64 @@ function oldNodeEntries(d, n) {
   return [...walked.filter((e) => !isObj(e.name) && !/\.i3i$/i.test(e.name)), ...own, ...tex];
 }
 
+// ---- object .i3a clips ---------------------------------------------------------------------------------------------
+// An .i3a is an I3R2 block of one i3Animation + its i3TransformSequences (i3r2/skin-anim.mjs). Clips are keyed by the name
+// their i3Animation stores (Object/Uh60_Idle01.i3a), like oldObjBlobs keys .i3Obj by content: the OLD table names drift off
+// their payloads here too (the OutPost_UH60_Path1.i3a slot of Object_cgame holds OutPost_UH60_Idle, Tu_Heliport_Takeoff
+// holds three clips). A clip that stores no name takes its indexed entry's name; in an OLD node the nameless clips take the
+// table's unclaimed .i3a names in order, only when the counts match [INFERIDO]. Key: folder (OBJECT/CGAME) + '/' + stem.
+const objFolder = (p) => { const k = p.search(/(^|[\\/])Object([\\/]|$)/i); return (k >= 0 ? p.slice(k).replace(/^[\\/]/, '') : p).replace(/\\/g, '/').toUpperCase(); };
+const clipStem = (p) => p.split(/[\\/]/).pop().replace(/\.i3a$/i, '');
+function blockClips(d, p) {
+  const h = readI3R2Header(d, p);
+  if (!h || !h.strings.includes('i3Animation') || !h.strings.includes('i3TransformSequence') || h.strings.includes('i3Geometry')) return [];
+  try {
+    const clips = readI3Animations(d, readI3R2(d, p));
+    for (const c of clips) if (c.skipped.length) console.log(`  anim ${c.name || `@${p}`}: tracks skipped: ${c.skipped.join('; ')}`);
+    return clips;
+  } catch (e) { console.log(`  anim @${p}: ${e.message}`); return []; }
+}
+function animIndex(d, n, pack, out) {
+  const folder = objFolder(n.path), add = (name, clip) => {
+    const key = `${folder}/${name.toUpperCase()}`;
+    if (!out.has(key)) out.set(key, { ...clip, name, folder, source: `${pack}:${n.path}/${name}.i3a` });
+  };
+  if (n.indexOk) {
+    for (const e of n.files) {
+      if (!/\.i3a$/i.test(e.name)) continue;
+      let buf = d.subarray(e.offset, e.offset + e.size);
+      if (e.attr & 0x08000000) buf = decodeContent(Buffer.from(buf), e.attr) || buf;
+      const clips = [];
+      for (let p = buf.indexOf('I3R2', 0, 'latin1'); p >= 0; p = buf.indexOf('I3R2', p + 4, 'latin1')) clips.push(...blockClips(buf, p));
+      for (const c of clips) add(c.name ? clipStem(c.name) : clipStem(e.name), c);
+    }
+    return;
+  }
+  const nameless = [], claimed = new Set();
+  for (let p = d.indexOf('I3R2', n.dataStart, 'latin1'); p >= 0 && p < n.dataEnd; p = d.indexOf('I3R2', p + 4, 'latin1')) {
+    for (const c of blockClips(d, p)) { if (c.name) { add(clipStem(c.name), c); claimed.add(clipStem(c.name).toUpperCase()); } else nameless.push(c); }
+  }
+  const free = n.files.filter((e) => /\.i3a$/i.test(e.name) && !claimed.has(clipStem(e.name).toUpperCase()));
+  if (free.length === nameless.length) nameless.forEach((c, i) => add(clipStem(free[i].name), c));
+}
+// The clips an object may play: the ones its i3Obj names (i3ActionPlayAnim -> i3Animation ext path), then [INFERIDO] the
+// other clips of its folder. The UH60 clips (Uh60_Idle01, Uh60_Crash, UH60_R_Path1...) are named only by the exe's helicopter
+// classes; exportModel keeps a folder clip only when every bone it moves is a transform of the model and it names more than half its rig (the path clips also
+// carry a still spline bone, Line09, and the still mesh node Model_UH60).
+function objectClips(IX, info, objPath) {
+  const named = [], folder = objFolder(objPath.replace(/[\\/][^\\/]*$/, ''));
+  for (const a of info.anims) {
+    const want = clipStem(a).toUpperCase(), all = [...IX.anims.values()];
+    const c = IX.anims.get(`${objFolder(a.replace(/[\\/][^\\/]*$/, ''))}/${want}`) ?? IX.anims.get(`${folder}/${want}`)
+      ?? all.find((x) => x.name.toUpperCase() === want);
+    if (c && !named.includes(c)) named.push(c);
+  }
+  return { named, folder: [...IX.anims.values()].filter((c) => c.folder === folder && !named.includes(c)) };
+}
+
 // ---- pack index: every file of every pack, by upper-case path; .i3Obj also by md5 --------------------------------
 function buildIndex(packDir) {
-  const byPath = new Map(), byMd5 = new Map(), texPacks = [], geomByName = new Map();
+  const byPath = new Map(), byMd5 = new Map(), texPacks = [], geomByName = new Map(), anims = new Map();
   for (const f of fs.readdirSync(packDir)) {
     if (!/\.i3Pack$/i.test(f)) continue;
     const file = path.join(packDir, f);
@@ -206,6 +265,7 @@ function buildIndex(packDir) {
     let hasObj = false;
     for (const n of nodes) {
       if (!n.indexOk && n.pfnVer === 'OLD' && /^Object(\/|$)/i.test(n.path)) oldGeomBlocks(d, n, f, file, geomByName);
+      if ((n.indexOk || n.pfnVer === 'OLD') && /(^|[\\/])Object([\\/]|$)/i.test(n.path)) animIndex(d, n, f, anims);
       const files = n.indexOk ? n.files : n.pfnVer === 'OLD' ? oldNodeEntries(d, n) : null;
       if (!files) continue;
       for (const e of files) {
@@ -225,7 +285,7 @@ function buildIndex(packDir) {
     }
     if (hasObj || /^Object_/i.test(f)) texPacks.push(file);
   }
-  return { byPath, byMd5, texPacks, geomByName };
+  return { byPath, byMd5, texPacks, geomByName, anims };
 }
 
 // Model of an i3Obj state: the table entry first, else the geometry block that names this file (see oldGeomBlocks).
@@ -237,14 +297,14 @@ function buildIndex(packDir) {
 const noModel = (msg) => Object.assign(new Error(msg), { noModel: true });
 // Break states: the state file's own 2017 block (self-named) before the Cross file of the same path. Object_break SLOT_SHORT1_BREAK.I3S
 // (Cross: intact scene only, 896 v) and Object_moving Stormtube_Subway.i3s (Cross: NPort container, 4068 v) hold the wrong geometry.
-function exportModelAny(id, modelPath, IX, texFor, log, ownPath) {
+function exportModelAny(id, modelPath, IX, texFor, log, ownPath, clips) {
   if (!modelPath) throw new Error('i3Obj has no model state');
   const ownKey = ownPath && baseName(ownPath).replace(/\.i3obj$/, '.i3s');
   const own = ownKey && baseName(modelPath) !== ownKey ? IX.geomByName.get(ownKey) : undefined;
   const cands = [own, IX.geomByName.get(baseName(modelPath)), IX.byPath.get(normPath(modelPath).toUpperCase())].filter(Boolean);
   let err = `model ${modelPath} not found`, models = 0;
   for (const ent of cands) {
-    try { return exportModel(id, ent, texFor, { log }); } catch (e) { err = e.message; if (!e.noModel) models++; }
+    try { return exportModel(id, ent, texFor, { log, clips }); } catch (e) { err = e.message; if (!e.noModel) models++; }
   }
   throw cands.length && !models ? noModel(err) : new Error(err);
 }
@@ -384,7 +444,8 @@ function readI3Obj(buf) {
   const at = ex ? buf.indexOf('AEX1', ex.off, 'latin1') : -1;
   if (at >= 0 && at < ex.off + ex.size) explosion = { raw: [0, 1, 2, 3].map((k) => r4(buf.readFloatLE(at + 4 + k * 4))) };
   if (explosion) Object.assign(explosion, { damage: explosion.raw[1], range: explosion.raw[2] });
-  return { life, stateCount, states, breakEffects, breakSounds, stateSounds: readStateSounds(buf, F), explosion, breakable: F.objects.some((o) => o.cls === 'i3ActionBreakObject'), template, classes: [...new Set(F.objects.map((o) => o.cls))] };
+  const anims = F.objects.filter((o) => o.ext && o.cls === 'i3Animation' && /\.i3a$/i.test(o.extPath)).map((o) => o.extPath);
+  return { life, stateCount, states, anims, breakEffects, breakSounds, stateSounds: readStateSounds(buf, F), explosion, breakable: F.objects.some((o) => o.cls === 'i3ActionBreakObject'), template, classes: [...new Set(F.objects.map((o) => o.cls))] };
 }
 
 // ---- model (.I3S) -> GLB ------------------------------------------------------------------------------------------
@@ -506,24 +567,17 @@ function readCollision(d, file) {
   return { kind: 'visual', source: 'visual triangles [RECRIADO]: NX ' + ([...new Set(other)].join(',') || 'shape') + ' not decoded' };
 }
 
-// Embedded i3Animation of a model (.I3S): one i3TransformSequence per bone = name, 6 flag bytes, u32 0, u32 keyCount, u32 0,
-// f32 duration, then T[n] vec3, R[n] quat xyzw, S[n] vec3, time[n]. Returns the bones whose pose really moves.
-// CH47_Idle: Root hovers (z bob 0.15 + ~1.7 deg wobble), Bone_Back / Bone_Front spin about their local Z (40 deg per key,
-// 91 keys over 3 s, key 90 = 3600 deg = loop).
-function readAnimBones(d, file) {
-  const bones = {};
-  for (const o of file.objects) {
-    if (o.ext || o.cls !== 'i3TransformSequence') continue;
-    const nl = d[o.off], name = d.toString('latin1', o.off + 1, o.off + 1 + nl), q = o.off + 1 + nl + 6;
-    const n = d.readUInt32LE(q + 4), base = q + 16;
-    if (!(n > 1) || base + n * 14 * 4 > d.length) continue;
-    const f = (i) => d.readFloatLE(base + i * 4);
-    const T = [], R = [], times = [];
-    for (let k = 0; k < n; k++) { T.push([0, 1, 2].map((c) => f(k * 3 + c))); R.push([0, 1, 2, 3].map((c) => f(n * 3 + k * 4 + c))); times.push(f(n * 10 + k)); }
-    const dist = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
-    if (T.some((t) => dist(t, T[0]) > 1e-4) || R.some((r) => dist(r, R[0]) > 1e-3)) bones[name] = { T, R, times };
+// A model's own i3Animations (.I3S), merged into one 'idle' clip when a bone really moves. CH47_Idle: Root hovers (z bob 0.15 +
+// ~1.7 deg wobble), Bone_Back / Bone_Front spin about their local Z (40 deg per key, 91 keys over 3 s, key 90 = 3600 deg = loop).
+const dist = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+const trackMoves = (t) => t.T?.some((v) => dist(v, t.T[0]) > 1e-4) || t.R?.some((r) => dist(r, t.R[0]) > 1e-3);
+function ownIdle(d, file, warn) {
+  const tracks = [];
+  for (const c of readI3Animations(d, file)) {
+    if (c.skipped.length) warn(`tracks skipped: ${c.skipped.join('; ')}`);
+    for (const t of c.tracks) if (!tracks.some((x) => x.bone === t.bone)) tracks.push(t);
   }
-  return bones;
+  return tracks.some(trackMoves) ? [{ name: 'idle', duration: Math.max(...tracks.map((t) => t.duration)), tracks }] : [];
 }
 
 // named i3Transform -> { W: world (row-vector, local * parent), P: parent world } by name
@@ -557,7 +611,7 @@ const m3mul = (a, b) => { const r = []; for (let i = 0; i < 3; i++) for (let j =
 const m3t = (a) => [a[0], a[3], a[6], a[1], a[4], a[7], a[2], a[5], a[8]];
 const vm3 = (v, m) => [v[0] * m[0] + v[1] * m[3] + v[2] * m[6], v[0] * m[1] + v[1] * m[4] + v[2] * m[7], v[0] * m[2] + v[1] * m[5] + v[2] * m[8]];
 
-function exportModel(id, ent, texFor, { log }) {
+function exportModel(id, ent, texFor, { log, clips = { named: [], folder: [] } }) {
   const d = readEntry(ent);
   const scenes = scanI3R2(d).filter((b) => b.objects.some((o) => o.cls === 'i3Geometry'));
   if (!scenes.length) throw noModel(`${ent.path}: no i3Geometry scene`);
@@ -665,41 +719,46 @@ function exportModel(id, ent, texFor, { log }) {
     tris += local.length / 3;
     colTris.push(local.length / 3);
   }
-  // animated bones: mesh nodes hang under one gltf node per animated bone (vertices stay baked in object space). The node
-  // animates the DELTA of the bone pose from key 0, conjugated into object space by the bone's parent world P = [A | tp]:
-  // v' = ((v - tp) A^-1 Rd + td) A + tp with Rd = R0^-1 Rk, td = Tk - T0 Rd  =>  node rotation Rd_obj, translation
-  // tp - Rd_obj tp + td A. Spin direction [INFERIDO]: key quaternions used as-is in the i3 (= three) world.
-  const anim = readAnimBones(d, file);
+  // animated bones: mesh nodes hang under one gltf node per animated bone (vertices stay baked in object space). Each clip
+  // animates the DELTA of the bone pose from its rest pose L0 (the i3s matrix), conjugated into object space by the bone's
+  // parent world P = [A | tp]: v' = ((v - tp) A^-1 Rd + td) A + tp with Rd = R0^-1 Rk, td = Tk - T0 Rd  =>  node rotation
+  // Rd_obj, translation tp - Rd_obj tp + td A. A channel a track lacks keeps its rest value; a bone a clip lacks holds rest.
+  // Spin direction [INFERIDO]: key quaternions used as-is in the i3 (= three) world.
+  const worlds = transformWorlds(d, file);
+  const meshBones = new Set(meshPath.flat().filter((seg) => worlds.has(seg)));
+  let ownClips = [];
+  try { ownClips = ownIdle(d, file, (m) => log(`  ${id}: own animation ${m}`)); } catch (e) { log(`  ${id}: own animation ${e.message}`); }
+  // a clip must move a bone some mesh hangs under (crane_helispot, wyvern4: skinned bones, no mesh below them: not exported);
+  // a folder clip also must move only the model's transforms and name more than half of its rig (helicopter_ch47 and
+  // cargoport_container share only Root with Train_Repair_Move) [INFERIDO]
+  const rig = [...meshBones].filter((b) => b !== 'AxisRotate');
+  const drives = (c) => c.tracks.some((t) => meshBones.has(t.bone) && trackMoves(t));
+  const fits = (c) => c.tracks.every((t) => worlds.has(t.bone) || !trackMoves(t)) && rig.filter((b) => c.tracks.some((t) => t.bone === b)).length * 2 > rig.length;
+  const list = [...ownClips, ...clips.named, ...clips.folder.filter(fits)].filter(drives);
+  const clipNames = new Set();
+  const exported = list.filter((c) => {
+    if (!clipNames.has(c.name)) return clipNames.add(c.name);
+    log(`  ${id}: clip ${c.name}${c.source ? ` (${c.source})` : ''} dropped: another clip has its name`);
+    return false;
+  });
   let animated = null;
-  if (Object.keys(anim).length) {
-    const worlds = transformWorlds(d, file);
-    const sceneNodes = [], channels = [], samplers = [], boneNode = new Map();
+  if (exported.length) {
+    const bones = [...new Set(exported.flatMap((c) => c.tracks.map((t) => t.bone)))].filter((b) => meshBones.has(b));
+    const sceneNodes = [], boneNode = new Map();
+    const rest = new Map(bones.map((b) => {
+      const { W, P } = worlds.get(b);
+      const A = [P[0], P[1], P[2], P[4], P[5], P[6], P[8], P[9], P[10]], tp = [P[12], P[13], P[14]], Ai = m3t(A); // rigid parent frame: inverse = transpose
+      // rest rotation without the bone's own scale (rows normalised), so its transpose is its inverse
+      const L0 = m3mul([W[0], W[1], W[2], W[4], W[5], W[6], W[8], W[9], W[10]], Ai);
+      const R0 = [0, 3, 6].flatMap((i) => { const s = Math.hypot(L0[i], L0[i + 1], L0[i + 2]) || 1; return [L0[i] / s, L0[i + 1] / s, L0[i + 2] / s]; }), T0 = vm3([W[12] - tp[0], W[13] - tp[1], W[14] - tp[2]], Ai);
+      return [b, { A, Ai, tp, R0, R0i: m3t(R0), T0 }];
+    }));
     const attach = (child, chain) => {
       let parent = null;
       for (const bone of chain) {
         if (!boneNode.has(bone)) {
-          const { P } = worlds.get(bone), { T, R, times } = anim[bone];
-          const A = [P[0], P[1], P[2], P[4], P[5], P[6], P[8], P[9], P[10]], tp = [P[12], P[13], P[14]];
-          const Ai = m3t(A); // rigid parent frame: inverse = transpose
-          const R0i = m3t(rowMat3(R[0]));
-          const tr = new Float32Array(T.length * 3), rot = new Float32Array(R.length * 4);
-          for (let k = 0; k < R.length; k++) {
-            const Rd = m3mul(R0i, rowMat3(R[k]));
-            const Ro = m3mul(m3mul(Ai, Rd), A); // row-vector rotation in object space
-            const q = quatFromRows(Ro); // quatFromRows takes the row matrix and builds the column one
-            rot.set(q, k * 4);
-            const T0Rd = vm3(T[0], Rd), td = [T[k][0] - T0Rd[0], T[k][1] - T0Rd[1], T[k][2] - T0Rd[2]], tdA = vm3(td, A);
-            const Rc = m3t(Ro); // column matrix
-            const Rtp = [Rc[0] * tp[0] + Rc[1] * tp[1] + Rc[2] * tp[2], Rc[3] * tp[0] + Rc[4] * tp[1] + Rc[5] * tp[2], Rc[6] * tp[0] + Rc[7] * tp[1] + Rc[8] * tp[2]];
-            tr.set([tp[0] - Rtp[0] + tdA[0], tp[1] - Rtp[1] + tdA[1], tp[2] - Rtp[2] + tdA[2]], k * 3);
-          }
           J.nodes.push({ name: bone, children: [] });
           boneNode.set(bone, J.nodes.length - 1);
-          const inp = G.accessor(Float32Array.from(times), 'SCALAR', undefined, true);
-          samplers.push({ input: inp, output: G.accessor(rot, 'VEC4'), interpolation: 'LINEAR' });
-          channels.push({ sampler: samplers.length - 1, target: { node: boneNode.get(bone), path: 'rotation' } });
-          samplers.push({ input: inp, output: G.accessor(tr, 'VEC3'), interpolation: 'LINEAR' });
-          channels.push({ sampler: samplers.length - 1, target: { node: boneNode.get(bone), path: 'translation' } });
           if (parent === null) sceneNodes.push(boneNode.get(bone)); else J.nodes[parent].children.push(boneNode.get(bone));
         }
         parent = boneNode.get(bone);
@@ -707,9 +766,32 @@ function exportModel(id, ent, texFor, { log }) {
       if (parent === null) sceneNodes.push(child); else J.nodes[parent].children.push(child);
     };
     const nMesh = meshPath.length;
-    for (let i = 0; i < nMesh; i++) attach(i, meshPath[i].filter((seg) => anim[seg] && worlds.has(seg)));
-    J.animations = [{ name: 'idle', samplers, channels }];
-    animated = { clip: 'idle', loop: true, bones: Object.keys(anim) };
+    for (let i = 0; i < nMesh; i++) attach(i, meshPath[i].filter((seg) => bones.includes(seg)));
+    J.animations = exported.map((c) => {
+      const samplers = [], channels = [];
+      for (const bone of bones) {
+        const { A, Ai, tp, R0, R0i, T0 } = rest.get(bone), tk = c.tracks.find((t) => t.bone === bone);
+        const times = tk?.times.length ? tk.times : [0];
+        const tr = new Float32Array(times.length * 3), rot = new Float32Array(times.length * 4);
+        for (let k = 0; k < times.length; k++) {
+          const Rd = m3mul(R0i, tk?.R ? rowMat3(tk.R[Math.min(k, tk.R.length - 1)]) : R0);
+          const Ro = m3mul(m3mul(Ai, Rd), A); // row-vector rotation in object space
+          rot.set(quatFromRows(Ro), k * 4); // quatFromRows takes the row matrix and builds the column one
+          const Tk = tk?.T ? tk.T[Math.min(k, tk.T.length - 1)] : T0;
+          const T0Rd = vm3(T0, Rd), td = [Tk[0] - T0Rd[0], Tk[1] - T0Rd[1], Tk[2] - T0Rd[2]], tdA = vm3(td, A);
+          const Rc = m3t(Ro); // column matrix
+          const Rtp = [Rc[0] * tp[0] + Rc[1] * tp[1] + Rc[2] * tp[2], Rc[3] * tp[0] + Rc[4] * tp[1] + Rc[5] * tp[2], Rc[6] * tp[0] + Rc[7] * tp[1] + Rc[8] * tp[2]];
+          tr.set([tp[0] - Rtp[0] + tdA[0], tp[1] - Rtp[1] + tdA[1], tp[2] - Rtp[2] + tdA[2]], k * 3);
+        }
+        const inp = G.accessor(Float32Array.from(times), 'SCALAR', undefined, true);
+        samplers.push({ input: inp, output: G.accessor(rot, 'VEC4'), interpolation: 'LINEAR' });
+        channels.push({ sampler: samplers.length - 1, target: { node: boneNode.get(bone), path: 'rotation' } });
+        samplers.push({ input: inp, output: G.accessor(tr, 'VEC3'), interpolation: 'LINEAR' });
+        channels.push({ sampler: samplers.length - 1, target: { node: boneNode.get(bone), path: 'translation' } });
+      }
+      return { name: c.name, samplers, channels, ...(c.source ? { extras: { source: c.source } } : {}) };
+    });
+    if (ownClips.length && exported.includes(ownClips[0])) animated = { clip: 'idle', loop: true, bones: ownClips[0].tracks.filter((t) => meshBones.has(t.bone) && trackMoves(t)).map((t) => t.bone) };
     J.scenes = [{ name: id, nodes: sceneNodes }];
   } else J.scenes = [{ name: id, nodes: J.nodes.map((_, i) => i) }];
   J.scene = 0;
@@ -723,6 +805,7 @@ function exportModel(id, ent, texFor, { log }) {
     bounds: { min: bmin.map(r4), max: bmax.map(r4) },
     lightmapped: J.materials.some((m) => m.occlusionTexture), alpha: J.materials.some((m) => m.alphaMode && m.alphaMode !== 'OPAQUE'),
     missingTextures: [...missing], collision: readCollision(d, file), ...(animated ? { animated } : {}),
+    ...(exported.length ? { clips: exported.map((c) => ({ name: c.name, duration: r4(c.duration) })) } : {}),
   };
 }
 
@@ -764,7 +847,7 @@ function exportMapProps(pack, dir, mapId, IX, texFor, defs, serverMaps, log) {
       // MilliCloth_Ani.i3s, the 2017 state [INFERIDO: from the name, the Cross i3Obj does not name it]
       if (!info.states.length) { const ani = ent.path.replace(/\.i3obj$/i, '_Ani.i3s'); if (IX.byPath.has(ani.toUpperCase())) info.states = [ani]; }
       const def = { id, i3Obj: `${ent.pack}:${ent.path}`, life: info.life, stateCount: info.stateCount, breakable: info.breakable && (info.stateCount > 1 || info.template), states: info.states, breakEffects: info.breakEffects, breakSounds: info.breakSounds, stateSounds: info.stateSounds, explosion: info.explosion };
-      try { Object.assign(def, exportModelAny(id, info.states[0], IX, texFor, log, ent.path)); } catch (e) { if (e.noModel) def.noModel = e.message; else { def.error = e.message; errors++; } }
+      try { Object.assign(def, exportModelAny(id, info.states[0], IX, texFor, log, ent.path, objectClips(IX, info, ent.path))); } catch (e) { if (e.noModel) def.noModel = e.message; else { def.error = e.message; errors++; } }
       // states 1.. = broken models (same GLB space): <id>_s1.glb. Objects with a single model just vanish when broken.
       if (def.breakable && !def.error) {
         def.brokenStates = [];
